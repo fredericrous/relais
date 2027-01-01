@@ -23,6 +23,7 @@ use greenlift_programme::programme::watch::roots::shell_quote;
 use greenlift_programme::programme::Effects;
 
 use super::check::{load_listed, say_notes};
+use super::holders::escaped;
 use super::reap::repositories_root;
 use super::{print_stdout, programme_error, CliError, CliOutcome, Format};
 
@@ -64,7 +65,7 @@ impl Context {
 
     fn say(&self, line: &str) {
         if !self.quiet {
-            crate::cli::ctx::say(format_args!("greenlift: stranded: {line}"));
+            crate::cli::ctx::say(said_line(line));
         }
     }
 
@@ -91,8 +92,24 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
     }
 }
 
-/// One failure on stderr: what failed, and what to run next.
-fn say_failure(repo: &str, branch: Option<&str>, line: &str, next: &str) {
+/// One stderr line of the pass, control characters spelled out so it stays
+/// one line.
+fn said_line(line: &str) -> String {
+    format!("greenlift: stranded: {}", escaped(line))
+}
+
+/// The `next:` line, marked when escaping changed the command.
+fn next_line(command: &str) -> String {
+    let shown = escaped(command);
+    if shown == command {
+        format!("next: {shown}")
+    } else {
+        format!("next: {shown}  # escaped, not runnable as pasted")
+    }
+}
+
+/// A failure's two lines: what failed, and what to run next.
+fn failure_lines(repo: &str, branch: Option<&str>, line: &str, next: &str) -> [String; 2] {
     let what = branch.map_or_else(|| repo.to_string(), |branch| format!("{repo} {branch}"));
     let line = line
         .lines()
@@ -100,9 +117,12 @@ fn say_failure(repo: &str, branch: Option<&str>, line: &str, next: &str) {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("failed");
-    crate::cli::ctx::say(format_args!(
-        "greenlift: stranded: {what}: {line}\nnext: {next}"
-    ));
+    [said_line(&format!("{what}: {line}")), next_line(next)]
+}
+
+/// One failure on stderr.
+fn say_failure(repo: &str, branch: Option<&str>, line: &str, next: &str) {
+    crate::cli::ctx::say(failure_lines(repo, branch, line, next).join("\n"));
 }
 
 fn name_of(dir: &Path) -> String {
@@ -312,4 +332,45 @@ pub(crate) fn stranded_command(args: &StrandedArgs<'_>) -> Result<CliOutcome, Cl
     } else {
         CliOutcome::Accepted
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{failure_lines, next_line, said_line};
+
+    const ODD: &str = "al\npha\r\u{1b}";
+    const SHOWN: &str = "al\\npha\\r\\u{1b}";
+
+    #[test]
+    fn a_said_line_spells_out_control_characters() {
+        assert_eq!(
+            said_line(&format!("{ODD}: fetching origin")),
+            format!("greenlift: stranded: {SHOWN}: fetching origin")
+        );
+        assert_eq!(said_line("widget: x"), "greenlift: stranded: widget: x");
+    }
+
+    #[test]
+    fn a_next_line_says_it_is_not_runnable_only_when_escaped() {
+        assert_eq!(
+            next_line(&format!("ls '{ODD}'")),
+            format!("next: ls '{SHOWN}'  # escaped, not runnable as pasted")
+        );
+        assert_eq!(next_line("ls 'widget'"), "next: ls 'widget'");
+    }
+
+    #[test]
+    fn a_failure_is_two_lines_whatever_its_names_hold() {
+        assert_eq!(
+            failure_lines(ODD, Some(ODD), "why\n", &format!("ls {ODD}")),
+            [
+                format!("greenlift: stranded: {SHOWN} {SHOWN}: why"),
+                format!("next: ls {SHOWN}  # escaped, not runnable as pasted"),
+            ]
+        );
+        assert_eq!(
+            failure_lines("widget", None, "first\nlast", "ls"),
+            ["greenlift: stranded: widget: last", "next: ls"]
+        );
+    }
 }

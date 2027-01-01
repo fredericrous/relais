@@ -15,6 +15,7 @@ use greenlift_programme::programme::sweep_spawn::rotate_log;
 use greenlift_programme::programme::Effects;
 
 use super::check::{headed_lines, load_listed, say_notes};
+use super::holders::escaped;
 use super::signals::defer_signals;
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
@@ -102,7 +103,7 @@ impl ProbeFailure {
                 } else {
                     format!(": {stderr}")
                 };
-                format!("launches {slug} timed out{left}{said}")
+                format!("launches {} timed out{left}{said}", escaped(slug))
             }
             Self::Failed(error) => error.to_string(),
         }
@@ -167,7 +168,8 @@ fn read_launches(
     }
     if !ended.succeeded() {
         return Err(ProbeFailure::Failed(io_error(format!(
-            "launches {slug} {}: {}",
+            "launches {} {}: {}",
+            escaped(slug),
             ended.describe(),
             stderr.trim()
         ))));
@@ -219,6 +221,22 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
         say("greenlift: reap: interrupted; this report is partial, run the same command again");
     }
     outcome
+}
+
+/// The stderr line of a checkout left out for too many open files.
+fn out_of_files_line(dir: &Path) -> String {
+    format!(
+        "greenlift: {}: too many open files; skipped",
+        escaped(&dir.display().to_string())
+    )
+}
+
+/// The stderr line of a launches probe a signal cut, with what it left.
+fn interrupted_line(slug: &str, detail: &str) -> String {
+    format!(
+        "greenlift: launches {} interrupted; {detail}",
+        escaped(slug)
+    )
 }
 
 /// The stderr lines of map `slug`'s reap note: a note can span lines (a lock
@@ -338,10 +356,7 @@ fn list_maps(
             Ok(listed) => {
                 say_notes(&listed.notes);
                 for skipped in &listed.out_of_files {
-                    say(format_args!(
-                        "greenlift: {}: too many open files; skipped",
-                        skipped.display()
-                    ));
+                    say(out_of_files_line(skipped));
                 }
                 failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
                 maps.extend(listed.found.into_iter().map(MapRef::Listed));
@@ -415,9 +430,7 @@ fn reap_collect_from(
             Ok(Launches::AtWork(rows)) => rows,
             Ok(Launches::Cut { left }) => {
                 if let Some(detail) = left {
-                    say(format_args!(
-                        "greenlift: launches {slug} interrupted; {detail}"
-                    ));
+                    say(interrupted_line(&slug, &detail));
                 }
                 break;
             }
@@ -765,9 +778,44 @@ mod tests {
     }
 
     use super::{
-        footprint_lines, list_error_lines, note_lines, read_launches, reap_all_failed_lines,
-        skipped_map, Launches, ProbeFailure,
+        footprint_lines, interrupted_line, list_error_lines, note_lines, out_of_files_line,
+        read_launches, reap_all_failed_lines, skipped_map, Launches, ProbeFailure,
     };
+
+    const ODD: &str = "al\npha\r\u{1b}";
+    const SHOWN: &str = "al\\npha\\r\\u{1b}";
+
+    #[test]
+    fn a_skipped_checkout_and_a_cut_probe_are_one_line_each() {
+        assert_eq!(
+            out_of_files_line(Path::new(ODD)),
+            format!("greenlift: {SHOWN}: too many open files; skipped")
+        );
+        assert_eq!(
+            interrupted_line(ODD, "left"),
+            format!("greenlift: launches {SHOWN} interrupted; left")
+        );
+    }
+
+    #[test]
+    fn a_probe_failure_spells_out_the_slug() {
+        let timed_out = ProbeFailure::TimedOut {
+            left: None,
+            stderr: String::new(),
+        };
+        assert_eq!(timed_out.line(ODD), format!("launches {SHOWN} timed out"));
+        let failed = read_launches(
+            ODD,
+            greenlift_core::procs::Ended::Exited(3),
+            "",
+            "why",
+            &greenlift_core::procs::GroupKill::Killed,
+        )
+        .unwrap_err();
+        let line = failed.line(ODD);
+        assert!(line.contains(&format!("launches {SHOWN} ")), "{line}");
+        assert!(!line.contains(['\n', '\r', '\u{1b}']), "{line}");
+    }
 
     #[test]
     fn every_line_of_a_reap_note_keeps_the_head() {

@@ -35,7 +35,7 @@ use serde_json::json;
 use super::super::check::headed_lines;
 use super::super::now_unix;
 use super::listing::Row;
-use super::{say_failure, Context, Selected};
+use super::{next_line, said_line, say_failure, Context, Selected};
 
 const FETCH_WALL: Duration = Duration::from_secs(2 * 60);
 /// The board took over five minutes for every repository of a host.
@@ -190,10 +190,7 @@ fn live_claim(
         Err(error) => {
             let message = error.to_string();
             if said.borrow_mut().insert(message.clone()) {
-                crate::cli::ctx::say(format_args!(
-                    "greenlift: stranded: {}: {message}",
-                    selected.name
-                ));
+                crate::cli::ctx::say(said_line(&format!("{}: {message}", selected.name)));
             }
             None
         }
@@ -269,11 +266,12 @@ impl<'a> FleetHold<'a> {
     }
 
     /// Says a skipped-record or fence-marker line once a pass, whatever
-    /// `--quiet` says, as the pass's other causes.
+    /// `--quiet` says, as the pass's other causes. Lines are told apart before
+    /// they are escaped, so two names that print alike are both said.
     fn say_once(&self, line: String) {
         let mut said = self.said.borrow_mut();
         if !said.contains(&line) {
-            crate::cli::ctx::say(&line);
+            crate::cli::ctx::say(said_line(&line));
             said.insert(line);
         }
     }
@@ -319,16 +317,16 @@ impl<'a> FleetHold<'a> {
                     .inspect(|launches| {
                         for entry in &launches.skipped {
                             self.say_once(format!(
-                                "greenlift: stranded: skipped launch record {entry}; \
+                                "skipped launch record {entry}; \
                                  a ticket with no readable record waits"
                             ));
                         }
                     })
                     .inspect_err(|error| {
-                        crate::cli::ctx::say(format_args!(
-                            "greenlift: stranded: {}: launch records of {slug}: {error}",
+                        crate::cli::ctx::say(said_line(&format!(
+                            "{}: launch records of {slug}: {error}",
                             self.name
-                        ));
+                        )));
                     })
                     .ok()
             })
@@ -349,7 +347,7 @@ impl<'a> FleetHold<'a> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
             Err(error) => {
                 self.say_once(format!(
-                    "greenlift: stranded: fence marker not read: {}: {error}; \
+                    "fence marker not read: {}: {error}; \
                      its ticket branch waits",
                     marker.display()
                 ));
@@ -484,17 +482,22 @@ fn looked_up(cause: &ForgeError) -> Option<String> {
     }
 }
 
+/// A branch's cause, before [`said_line`] heads and escapes it.
+fn cause_line(repo: &str, branch: &str, cause: &ForgeError) -> String {
+    format!("{repo} {branch}: {cause}")
+}
+
 /// Says one branch's causes on stderr, whatever `--quiet` says, each distinct
 /// line once. `ci_wait` is the `next:` to put under a `ci wait` cause; `None`
 /// when the branch's failure line carries it.
 fn say_causes(selected: &Selected, name: &str, causes: &[ForgeError], mut ci_wait: Option<String>) {
     let mut said = BTreeSet::new();
     for cause in causes {
-        let line = format!("greenlift: stranded: {} {name}: {cause}", selected.name);
+        let line = cause_line(&selected.name, name, cause);
         if !said.insert(line.clone()) {
             continue;
         }
-        crate::cli::ctx::say(line);
+        crate::cli::ctx::say(said_line(&line));
         let next = match cause.operation() {
             Some(Operation::CiWait) => ci_wait.take(),
             Some(
@@ -512,7 +515,7 @@ fn say_causes(selected: &Selected, name: &str, causes: &[ForgeError], mut ci_wai
             | None => looked_up(cause),
         };
         if let Some(next) = next {
-            crate::cli::ctx::say(format_args!("next: {next}"));
+            crate::cli::ctx::say(next_line(&next));
         }
     }
 }
