@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 5b7535aa401ff19aaf56032e69a06639d5080af8
+tree 3d6026bb027f3972d20a7a38f1e054837d607b4e
+canon 6b7ec293ca2b750cd34b2a6b81e9de1645d4703c
+patch 26306c996fabf15ec94fbd2f8a39f567e8e785a1
+plan docs/plans/2027-01-01-reap-and-stranded-fetches-clear-locks.md a4077de76332bdd0120414401bff1f79851175606b7b3568f3a08fdaf7925ab0
+review reviewed 6532b54291b875dc85f0b676b0322357ac6b3c43686ce5d9f7fe3ef60076b4c6
+code-review backend reviewed 6532b54291b875dc85f0b676b0322357ac6b3c43686ce5d9f7fe3ef60076b4c6
+code-review lang:rust carried 5a6e00c0533de6929b0e07b7fe05af640e6fa82153156db6b4806f6bae253832
+code-review unix carried a737746ef40a72ee0ce6a4e0488f0978242a48ad82970640ae15e65ec8c4914c
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAdehvgbxRnqHMF3KMEnv1Uqgxdn25ouSDd+PNF7D2xl
+SgX87stGfzfeXIK8fY+JEh+6V0rnOQH3T3X6c//YxaAQ==
+-----END SSH SIGNATURE-----
