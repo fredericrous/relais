@@ -67,9 +67,11 @@ A command that traps the signal and exits non-zero before the job gets its own s
 - 2026-12-31: the command-alone scratch run checks the end state and the two `drain: started`; "outcome null, plist kept" meanwhile is checked by the unit tests only.
 - 2026-12-31: deliberate: a wall hit on the retry names the killed command in `holders`, not `error`; the retry waits a fixed poll, as the drain does.
 
+- 2027-01-01: beyond Behaviour, from the reviews: the thaw in `give_up` and after a failed revert is guarded too; a job that ends with the thaw still failing says so in the receipt's `summary` and gives the `pkill -CONT` in `next`; the drain's and `migrate`'s poll waits act on a signal within a second.
+
 ## Verification
 
-- `python3 scripts/test_greenlift_cutover.py`: the new tests fail on the old script and pass on the new one. They use real child processes that kill themselves, through the real `Mac` methods and the real `drain` (no fake raising `Signalled`), and include a `doctor` killed during `freeze` and a `slots` that always dies with a zero wall.
+- `python3 scripts/test_greenlift_cutover.py`: the tests of the new behaviour fail on the old script and pass on the new one; the ones for exit 143 and for a kill in `clear` or `migrate` pin what does not change. They use real child processes that kill themselves, through the real `Mac` methods and the real `drain` (no fake raising `Signalled`), and include a `doctor` killed during `freeze` and a `slots` that always dies with a zero wall.
 - `python3 -I scripts/greenlift_cutover_scratch.py --release <v0.129.0 assets> logout`: a wrapper on the old binary's `slots` kills the job and itself; the job exits with no outcome, plist kept, phase `drain`; a second run ends `switched`. A second run of the case kills the command alone, once: `outcome` stays null, the plist is kept, the log shows a second `drain: started`, and the same process ends `switched`. Unit tests: repeated signal death in `stop` and in `freeze` with a short wall ends `drain_timeout`; a killed `doctor` in `baseline` retries; a failing `ps` during thaw after the job signal keeps the plist. The same case on the old script ends `failed`. The case also asserts both `job.log` lines (command, signal or error, next step).
 
 ## Outcome
@@ -83,7 +85,7 @@ The relais run `run-663e2dd143632-8dbe` ended `budget_exhausted` (the
 this branch. A second session rebased it on 2027-01-01 over the install-lock
 change (the conflict was two added test classes, both kept) and added one fix:
 the thaw after a failed revert is guarded too, with a test that errors without
-it. Observed on the result: 50 of 50 unit tests pass; the scratch `logout`,
+it. Observed on the result, review fixes included: 52 of 52 unit tests pass (the old script was run only against the first 35); the scratch `logout`,
 `cancel` and `wall` cases pass with v0.129.0. No real logout was run.
 
 ## Implementation review

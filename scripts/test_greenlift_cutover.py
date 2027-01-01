@@ -646,6 +646,8 @@ class Clock:
     def time(self):
         return self.now
 
+    monotonic = time
+
     def sleep(self, seconds):
         self.now += seconds
         self.on_sleep()
@@ -748,6 +750,19 @@ class Logout(unittest.TestCase):
         os.environ["GREENLIFT_CUTOVER_WALL_SECS"] = "1"
         code, record = self.run_job()
         self.assert_resumes(code, record, "drain")
+        self.assertEqual(self.clock.now, 1001)  # not the whole 60 s poll
+
+    def test_a_job_signal_while_the_drain_waits_is_acted_on_within_a_second(self):
+        self.fault("slots", "echo 'ticket sessions: 1 of 5 running'\nexit 0\n")
+        self.clock.on_sleep = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
+        self.assertEqual(self.clock.now, 1001)
+
+    def test_a_signalled_job_resumes_when_its_command_exits_non_zero(self):
+        self.fault("slots", 'kill -TERM "$PPID"\nexit 1\n')
+        code, record = self.run_job()
+        self.assert_resumes(code, record, "drain")
 
     def test_a_lone_killed_command_is_tried_again(self):
         self.once("slots", "kill -TERM $$\n")
@@ -807,6 +822,8 @@ class Logout(unittest.TestCase):
         code, record = self.run_job()
         self.assertEqual((code, record["outcome"]), (1, "drain_timeout"), record.get("error"))
         self.assertFalse(self.mac.plist.exists())
+        self.assertIn("the tick loop may still be stopped", record["summary"])
+        self.assertRegex(record["next"], r"^first `/usr/bin/pkill -CONT -f tick-loop`, then: .* arm$")
 
     def test_a_cancel_during_a_stop_that_always_dies_is_heeded(self):
         cancel = shlex.quote(str(self.mac.dir / "cancel"))

@@ -15,6 +15,7 @@ import json
 import os
 import pty
 import pwd
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -605,8 +606,9 @@ def kill_in_slots(scratch, kills):
     real.parent.mkdir(exist_ok=True)
     shutil.copy2(scratch.bin / "relais", real)
     wrapper = scratch.root / "wrapper"
+    kept, used = shlex.quote(str(real)), shlex.quote(str(scratch.bin / "relais"))
     wrapper.write_text(f'#!/bin/sh\nif [ "$*" = "slots --once" ]; then\n'
-                       f'  mv {real} {scratch.bin}/relais\n  {kills}\nfi\nexec {real} "$@"\n')
+                       f'  mv {kept} {used}\n  {kills}\nfi\nexec {kept} "$@"\n')
     wrapper.chmod(0o755)
     os.replace(wrapper, scratch.bin / "relais")  # in one step: the tick loop calls it
 

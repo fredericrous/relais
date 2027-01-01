@@ -553,7 +553,7 @@ class Job:
                 last = held
             if time.time() >= deadline:
                 raise DrainTimeout(held)
-            time.sleep(self.poll)
+            self.pause(self.poll)
 
     def check_wall(self, holders):
         """`drain` judges the wall only while something holds it: a refusal it
@@ -635,13 +635,13 @@ class Job:
 
     def thaw(self):
         self.signal_loop(signal.SIGCONT)
+        self.thaw_owed = False
 
     def guarded_thaw(self):
         """A thaw that cannot end the job. Once `freeze` has started the
         watchdog, that one thaws on exit too."""
         try:
             self.thaw()
-            self.thaw_owed = False
         except Failed as failure:
             self.thaw_owed = True
             self.note(f"the thaw failed: {failure}")
@@ -649,10 +649,10 @@ class Job:
     def pause(self, seconds):
         """Sleep, acting on a signal within a second: `time.sleep` resumes
         after a handler returns."""
-        deadline = time.time() + seconds
+        deadline = time.monotonic() + seconds
         while True:
             self.checkpoint()
-            left = deadline - time.time()
+            left = deadline - time.monotonic()
             if left <= 0:
                 return
             time.sleep(min(left, 1))
@@ -1011,7 +1011,7 @@ class Job:
                     raise
                 if self.stopping:  # the logout took the command too
                     self.note(f"interrupted: {error}")
-                    raise Interrupted()
+                    raise Interrupted() from error
                 if not isinstance(error, Signalled):
                     raise
                 self.note(f"{error}; draining again in {self.poll:g} s")
@@ -1042,7 +1042,7 @@ class Job:
             self.check_wall(["`migrate` still refuses; see the log"])
             self.record["phase"] = "drain"
             self.save()  # `cancel` and a restart read the phase from the receipt
-            time.sleep(self.poll)
+            self.pause(self.poll)
 
     def old_binary_is_new(self):
         try:
@@ -1085,6 +1085,10 @@ class Job:
         if outcome == "revert_failed" and mac.install_running():
             lock = shlex.quote(str(mac.install_lock))
             after = f"first `kill -9 $(/usr/sbin/lsof -t {lock})`, then: {after}"
+        if self.thaw_owed:  # no later login thaws it: the plist goes below
+            summary += "; the tick loop may still be stopped"
+            thaw = "`/usr/bin/pkill -CONT -f tick-loop`"
+            after = f"first {thaw}, then: {after}" if after else thaw
         self.record.update(outcome=outcome, summary=summary, next=after, error=error,
                            holders=holders or [])
         self.note(f"ended: {outcome}" + (f": {error}" if error else ""))
