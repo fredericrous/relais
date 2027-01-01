@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 94658ac11343946d9bc20d3b88968b692c7815f9
+tree 10a89850a1a09b31dbe022390c32586b098f589c
+canon f81b931290fb4779f262e83a526827781879ba7e
+patch 8228af8945f26fea198830354032f360b0f71960
+plan docs/plans/2027-01-01-tick-survives-closed-stderr.md 885505c7c15259e0e9620a4231262a7722c7696feac3638de9bec4226739c741
+review reviewed ccdb01a8fa6b2b9c9dbce0b69d3362de168214d0ac32b96a054cdf63d7514e82
+code-review backend reviewed ccdb01a8fa6b2b9c9dbce0b69d3362de168214d0ac32b96a054cdf63d7514e82
+code-review lang:rust reviewed ccdb01a8fa6b2b9c9dbce0b69d3362de168214d0ac32b96a054cdf63d7514e82
+code-review unix carried dadff5c052642f94f3aa06a6747eb5466eb2dd911ab6f7c7b3150f846a2b51b4
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAtqJdZLb5MhBFeafnpWE4FuWs82AXrxhauJoXpOhiWz
+RrPwKbJJ0uUrFRfo6tlSyOSnTZXFSpJBIGeFy8R1gDAQ==
+-----END SSH SIGNATURE-----
