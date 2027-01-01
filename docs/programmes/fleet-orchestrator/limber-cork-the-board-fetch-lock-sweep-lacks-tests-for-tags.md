@@ -18,3 +18,5 @@ The board-fetch lock sweep has no test for: `refs/tags` locks, `packed-refs.lock
 
 ## Answer looks like
 One test per listed case, each failing when the sweep is stubbed out. A test shows that each search and removal phase stops starting filesystem calls after 5 s.
+
+Added by the fold of dusty-saddle (greenlift PR #1924): PR #1924 also checks the search deadline before each directory, and prints a "could not look for ref locks" warning with a hint (`if the next fetch fails with "cannot lock ref", remove the .lock file it names …`) whatever `--quiet` says. No test covers the per-directory deadline check, or that warning and its hint; add one for each.
