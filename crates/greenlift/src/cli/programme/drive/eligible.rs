@@ -324,7 +324,7 @@ pub(super) fn eligible(
         ordering.read_repository(&clock, &gate.budgeted(share), repo)
     });
     for line in &read.lines {
-        eprintln!("{line}");
+        crate::cli::ctx::say(line);
     }
     order_rows(&mut read.rows);
     read.found.targets = read.rows.into_iter().map(|row| row.4).collect();

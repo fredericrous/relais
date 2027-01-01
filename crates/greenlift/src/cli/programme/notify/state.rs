@@ -110,7 +110,7 @@ fn bounced_now(state_dir: &Path) -> Vec<String> {
         Ok(entries) => entries,
         Err(error) => {
             if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("notify: {}: {error}", drive_dir.display());
+                crate::cli::ctx::say(format_args!("notify: {}: {error}", drive_dir.display()));
             }
             return Vec::new();
         }
@@ -120,7 +120,7 @@ fn bounced_now(state_dir: &Path) -> Vec<String> {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                eprintln!("notify: {}: {error}", drive_dir.display());
+                crate::cli::ctx::say(format_args!("notify: {}: {error}", drive_dir.display()));
                 continue;
             }
         };
@@ -136,7 +136,7 @@ fn bounced_now(state_dir: &Path) -> Vec<String> {
                     .into_iter()
                     .map(|ticket| format!("{}/{ticket}", rules::slug_of_stem(&stem))),
             ),
-            Err(error) => eprintln!("notify: {}: {error}", path.display()),
+            Err(error) => crate::cli::ctx::say(format_args!("notify: {}: {error}", path.display())),
         }
     }
     bounced.sort();

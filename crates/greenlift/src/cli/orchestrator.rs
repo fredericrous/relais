@@ -125,7 +125,9 @@ fn person_stop(reason: &str) -> Stop {
 /// back: the switch engages first.
 fn append_person_event(state_dir: &Path, reason: &str) {
     if let Err(error) = orch::append_event(state_dir, Source::Person, reason) {
-        eprintln!("greenlift: could not append the kill-switch event: {error}");
+        crate::cli::ctx::say(format_args!(
+            "greenlift: could not append the kill-switch event: {error}"
+        ));
     }
 }
 
@@ -209,8 +211,8 @@ fn stop(
 
 /// The stderr lines of a command the primary did not complete, exit 3.
 fn run_again(said: &str, command: &str) -> CliOutcome {
-    eprintln!("{said}");
-    eprintln!("run again: {command}");
+    crate::cli::ctx::say(said);
+    crate::cli::ctx::say(format_args!("run again: {command}"));
     CliOutcome::Blocked
 }
 
@@ -270,7 +272,9 @@ fn start(
         match read(state_dir, now) {
             Ok(spend) => Some(spend),
             Err(error) => {
-                eprintln!("greenlift: spend unread ({error}); lifting with the recorded spend");
+                crate::cli::ctx::say(format_args!(
+                    "greenlift: spend unread ({error}); lifting with the recorded spend"
+                ));
                 orch::read_spend(state_dir).filter(|spend| spend.day == today)
             }
         }
@@ -329,14 +333,16 @@ fn start(
         Ok(Shared::NodeDecides) => Some(None),
         Ok(Shared::Shared(standing)) => Some(standing),
         Err(error) => {
-            eprintln!("greenlift: the ceiling of every node is unread: {error}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: the ceiling of every node is unread: {error}"
+            ));
             None
         }
     };
     let lock = orch::lock(state_dir);
     if lock.is_err() {
-        eprintln!("greenlift: the start is in force, but did not finish on this node");
-        eprintln!("run again: {}", start_line(ceiling));
+        crate::cli::ctx::say("greenlift: the start is in force, but did not finish on this node");
+        crate::cli::ctx::say(format_args!("run again: {}", start_line(ceiling)));
     }
     let _lock = operational(lock, "orchestrator start: the lock")?;
     let Started {
@@ -381,12 +387,12 @@ fn start(
     }
     // A stop made meanwhile: a script must not read this start as done.
     if let Some(stop) = &still_stopped {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "still stopped ({}): {}; {}",
             stop.source.word(),
             stop.reason,
             stop.hint()
-        );
+        ));
         return Ok(CliOutcome::Blocked);
     }
     Ok(CliOutcome::Accepted)
@@ -425,11 +431,11 @@ fn say_last_spend(state_dir: &Path) {
         last.complete,
     );
     if !last.complete {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "{} session(s) had no cost: USD {:.2} of the spend is estimated",
             last.estimated.len(),
             orch::usd(last.estimate_micros)
-        );
+        ));
     }
 }
 
@@ -497,8 +503,10 @@ fn reset_or_say(
         ),
     };
     if reset.is_err() {
-        eprintln!("greenlift: the new figure is in force, but today's step was not reset");
-        eprintln!("run again: {}", start_line(ceiling));
+        crate::cli::ctx::say(
+            "greenlift: the new figure is in force, but today's step was not reset",
+        );
+        crate::cli::ctx::say(format_args!("run again: {}", start_line(ceiling)));
     }
     operational(reset, "orchestrator start: budget.json")
 }
@@ -523,20 +531,20 @@ fn reset_step(
     };
     let after = budget::step_for(spend, limit);
     if !pages {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "budget step: reset to {} (USD {:.2} of {:.2})",
             after.word(),
             orch::usd(spend),
             orch::usd(limit)
-        );
+        ));
     } else if after != before {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "budget step: {} -> {} (USD {:.2} of {:.2})",
             before.word(),
             after.word(),
             orch::usd(spend),
             orch::usd(limit)
-        );
+        ));
     }
     let in_force = budget::Deployment {
         budget_micros: limit,
@@ -606,7 +614,7 @@ fn reset_notional(
     )?;
     if notional.window_step > notional.day_step {
         for line in window_hold_lines(notional.window_step, now) {
-            eprintln!("{line}");
+            crate::cli::ctx::say(line);
         }
     }
     Ok(())
@@ -657,7 +665,7 @@ fn print_budget(
     now: chrono::DateTime<chrono::Utc>,
 ) {
     for warning in &deployment.warnings {
-        eprintln!("{warning}");
+        crate::cli::ctx::say(warning);
     }
     if let Some(windows) = deployment.windows {
         for line in notional_lines(state_dir, day, spend, now, windows) {
@@ -816,7 +824,7 @@ fn measure_now(
     prices: PriceLoader,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Spend, CliError> {
-    eprintln!("greenlift: measuring spend (Ctrl-C is safe)...");
+    crate::cli::ctx::say("greenlift: measuring spend (Ctrl-C is safe)...");
     measure(state_dir, prices, now)
 }
 
@@ -858,7 +866,7 @@ pub(crate) fn measure(
     let launches_dir = record::launches_dir(state_dir);
     let (actors, lines) = actor::readbacks(&launches_dir, &launched);
     for line in &lines {
-        eprintln!("{line}");
+        crate::cli::ctx::say(line);
     }
     let launches: Vec<String> = launched.into_iter().map(|(session, _)| session).collect();
     // The tick's own model runs cost money too.
@@ -868,7 +876,7 @@ pub(crate) fn measure(
     complete &= runs_complete;
     let resumed = resumed::resumed_sessions(state_dir, &floor, SystemTime::from(now));
     for (path, error) in &resumed.unread {
-        eprintln!("{}", resumed::Resumed::line(path, error));
+        crate::cli::ctx::say(resumed::Resumed::line(path, error));
     }
     complete &= resumed.unread.is_empty();
     let measured = measured_sessions(launches, runs, resumed.bounds, &floor);
@@ -881,12 +889,14 @@ pub(crate) fn measure(
         }
         if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
             if one.group.estimated() {
-                eprintln!("greenlift: session {session} not imported, estimated: {error}");
+                crate::cli::ctx::say(format_args!(
+                    "greenlift: session {session} not imported, estimated: {error}"
+                ));
             } else {
-                eprintln!(
+                crate::cli::ctx::say(format_args!(
                     "greenlift: session {session} ({}) not imported: {error}; recorded spend retained as a lower bound",
                     one.group.word()
-                );
+                ));
             }
             unimported.insert(session.clone());
         }
@@ -1071,10 +1081,10 @@ fn launched_sessions(state_dir: &Path) -> (Vec<(String, bool)>, bool) {
         match launch {
             Ok(launch) => sessions.push((launch.session, launch.actor)),
             Err(error) => {
-                eprintln!(
+                crate::cli::ctx::say(format_args!(
                     "greenlift: launch record {} unread: {error}",
                     path.display()
-                );
+                ));
                 complete = false;
             }
         }
@@ -1100,12 +1110,16 @@ pub(crate) fn tick_budget(
     let spend = match measure(state_dir, prices, now) {
         Ok(spend) => spend,
         Err(error) => {
-            eprintln!("greenlift: daily spend unread, no budget step this tick: {error}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: daily spend unread, no budget step this tick: {error}"
+            ));
             return None;
         }
     };
     if let Err(error) = orch::write_spend(state_dir, &spend) {
-        eprintln!("greenlift: could not write the daily spend: {error}");
+        crate::cli::ctx::say(format_args!(
+            "greenlift: could not write the daily spend: {error}"
+        ));
     }
     tick_fleet(state_dir, switch, deployment, spend, now)
 }
@@ -1128,10 +1142,10 @@ fn tick_fleet(
     if switch.is_shared() {
         let gate = switch.stopped(state_dir, Mirror::Write);
         if let Some(unread) = gate.filter(|stop| stop.source == Source::Unread) {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: fleet spend unread, no budget step this tick: {}",
                 unread.reason
-            );
+            ));
             return None;
         }
     }
@@ -1140,7 +1154,9 @@ fn tick_fleet(
             tick_measured(state_dir, switch, &deployment, &spend, budget, now)
         }
         Err(error) => {
-            eprintln!("greenlift: fleet spend unread, no budget step this tick: {error}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: fleet spend unread, no budget step this tick: {error}"
+            ));
             None
         }
     }
@@ -1208,7 +1224,9 @@ fn tick_measured(
         let _lock = match orch::lock(state_dir) {
             Ok(lock) => lock,
             Err(error) => {
-                eprintln!("greenlift: the orchestrator lock: {error}; budget step skipped");
+                crate::cli::ctx::say(format_args!(
+                    "greenlift: the orchestrator lock: {error}; budget step skipped"
+                ));
                 return None;
             }
         };
@@ -1236,7 +1254,7 @@ fn tick_measured(
             if let Err(error) =
                 step_notional(state_dir, deployment, windows, spend, ceiling, now, stored)
             {
-                eprintln!("greenlift: could not write budget.json: {error}; the step is not saved, the next tick tries again");
+                crate::cli::ctx::say(format_args!("greenlift: could not write budget.json: {error}; the step is not saved, the next tick tries again"));
             }
             return None;
         }
@@ -1256,25 +1274,32 @@ fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Op
     match switch.trip(state_dir, spend.spend_micros, limit, &spend.day) {
         Ok(Trip::Under | Trip::AlreadyStopped(_)) => None,
         Ok(Trip::Tripped(stop)) => {
-            eprintln!("orchestrator stopped (ceiling): {}", stop.reason);
-            eprintln!("{}", stop.hint());
+            crate::cli::ctx::say(format_args!(
+                "orchestrator stopped (ceiling): {}",
+                stop.reason
+            ));
+            crate::cli::ctx::say(stop.hint());
             None
         }
         Err(error @ SwitchError::Local { .. }) if switch.is_shared() => {
-            eprintln!("greenlift: the ceiling stop is on the primary, but {error}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: the ceiling stop is on the primary, but {error}"
+            ));
             None
         }
         Err(SwitchError::Local {
             file: LocalFile::Stop,
             cause,
         }) => {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: spend is over the ceiling but the stop was NOT written ({cause}); run: greenlift orchestrator stop"
-            );
+            ));
             None
         }
         Err(error @ SwitchError::Local { .. }) => {
-            eprintln!("greenlift: the ceiling was not checked: {error}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: the ceiling was not checked: {error}"
+            ));
             None
         }
         Err(
@@ -1282,10 +1307,10 @@ fn trip(state_dir: &Path, switch: &FleetSwitch, spend: &Spend, limit: i64) -> Op
             | SwitchError::OutcomeUnknown(_)
             | SwitchError::KeptChanging),
         ) => {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: the ceiling's stop is not confirmed on the primary: {error}; no resumes this pass"
-            );
-            eprintln!("to stop this node now: greenlift orchestrator stop");
+            ));
+            crate::cli::ctx::say("to stop this node now: greenlift orchestrator stop");
             Some(Stop::unread(&error.to_string()))
         }
     }
@@ -1309,14 +1334,14 @@ fn step_budget(
     let (mut step, entered) = budget::advance(&stored, &spend.day, measured);
     if let Some(was) = budget::raised_from(&stored, &spend.day, figure) {
         if measured < step {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "budget step: {} -> {} (USD {:.2} of {:.2}, was {:.2})",
                 step.word(),
                 measured.word(),
                 orch::usd(spend.spend_micros),
                 orch::usd(limit),
                 orch::usd(was)
-            );
+            ));
         }
         step = measured;
     }
@@ -1334,21 +1359,21 @@ fn step_budget(
             continue;
         };
         if let Err(error) = orch::append_json(state_dir, &event) {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: could not append the {} event ({error}); the next tick tries again",
                 entered.word()
-            );
+            ));
             // Keep the step below this one, so the next tick enters it.
             step = below(*entered);
             break;
         }
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "{} (USD {:.2} of {:.2}, {})",
             event["message"].as_str().unwrap_or_default(),
             orch::usd(spend.spend_micros),
             orch::usd(limit),
             deployment.billing.word()
-        );
+        ));
     }
     let state = budget::State {
         day: spend.day.clone(),
@@ -1358,7 +1383,7 @@ fn step_budget(
         ..budget::State::default()
     };
     if let Err(error) = budget::write_state(state_dir, &state) {
-        eprintln!("greenlift: could not write budget.json: {error}; the step is not saved, the next tick tries again");
+        crate::cli::ctx::say(format_args!("greenlift: could not write budget.json: {error}; the step is not saved, the next tick tries again"));
     }
 }
 
@@ -1411,7 +1436,9 @@ fn step_notional(
         budget::Stored::Read(state) => state.days.clone(),
         budget::Stored::Absent => std::collections::BTreeMap::new(),
         budget::Stored::Unreadable(_) => {
-            eprintln!("greenlift: budget.json unreadable: the week's pace restarts from today");
+            crate::cli::ctx::say(
+                "greenlift: budget.json unreadable: the week's pace restarts from today",
+            );
             std::collections::BTreeMap::new()
         }
     };
@@ -1442,10 +1469,10 @@ fn step_notional(
             continue;
         };
         if let Err(error) = orch::append_json(state_dir, &event) {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: could not append the {} event ({error}); the next tick tries again",
                 entered.word()
-            );
+            ));
             let kept = below(entered);
             notional.step = kept;
             notional.day_step = notional.day_step.min(kept);
@@ -1455,10 +1482,10 @@ fn step_notional(
             };
             break;
         }
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "greenlift: {} (notional)",
             event["message"].as_str().unwrap_or_default()
-        );
+        ));
     }
     if let Some(from) = notional.fell_from {
         let why = match ceiling {
@@ -1467,11 +1494,13 @@ fn step_notional(
         };
         let event = budget::lift_event(from, notional.step, why, deployment.billing);
         match orch::append_json(state_dir, &event) {
-            Ok(()) => eprintln!(
+            Ok(()) => crate::cli::ctx::say(format_args!(
                 "greenlift: {}",
                 event["message"].as_str().unwrap_or_default()
-            ),
-            Err(error) => eprintln!("greenlift: could not append the budget_lift event ({error})"),
+            )),
+            Err(error) => crate::cli::ctx::say(format_args!(
+                "greenlift: could not append the budget_lift event ({error})"
+            )),
         }
     }
     let state = budget::State {
@@ -1506,15 +1535,15 @@ fn daily_warnings(
     if budget::warn_today(stored, &spend.day) {
         let mut said = false;
         for warning in &deployment.warnings {
-            eprintln!("{warning}");
+            crate::cli::ctx::say(warning);
             said = true;
         }
         if !spend.complete {
-            eprintln!(
+            crate::cli::ctx::say(format_args!(
                 "greenlift: warning: {} session(s) had no cost today; USD {:.2} of the spend is estimated (greenlift usage import --session <id> adds one)",
                 spend.estimated.len(),
                 orch::usd(spend.estimate_micros)
-            );
+            ));
             said = true;
         }
         if said {
@@ -1522,10 +1551,10 @@ fn daily_warnings(
         }
     }
     if let budget::Stored::Unreadable(why) = stored {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "greenlift: {} unreadable ({why}); today's step holds at downshift or higher, no alert sent",
             budget::state_path(state_dir).display()
-        );
+        ));
     }
     warned
 }

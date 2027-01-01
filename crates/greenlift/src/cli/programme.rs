@@ -20,6 +20,7 @@ mod bump;
 mod capacity;
 mod ci_gh;
 mod drift;
+#[deny(clippy::print_stderr)]
 mod drive;
 mod file_inbox;
 mod follow;
@@ -37,6 +38,7 @@ mod list;
 mod merge_map;
 mod new_ticket;
 mod next_id;
+#[deny(clippy::print_stderr)]
 mod notify;
 #[deny(clippy::print_stderr)]
 mod reap;
@@ -75,6 +77,7 @@ pub(crate) use replay::{replay_command, ReplayArgs};
 pub(crate) use repos::{repos_clone_command, repos_command};
 pub(crate) use reservations::{ids_command, IdsArgs};
 pub(crate) use stranded::{stranded_command, StrandedArgs};
+#[deny(clippy::print_stderr)]
 mod check;
 #[deny(clippy::print_stderr)]
 mod claim_cli;
@@ -85,6 +88,7 @@ mod session;
 #[deny(clippy::print_stderr)]
 mod take;
 mod waits;
+#[deny(clippy::print_stderr)]
 mod watch;
 pub(crate) use check::{check_command, default_root};
 use check::{fetch_all, resolve_dir};

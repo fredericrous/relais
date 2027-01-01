@@ -49,7 +49,6 @@ pub(super) fn map_warning_lines(slug: &str, text: &str) -> Vec<String> {
 }
 
 /// Prints `lines`, each already headed, on stderr.
-#[deny(clippy::print_stderr)]
 pub(super) fn tell(lines: &[String]) {
     for line in lines {
         crate::cli::ctx::say(line);

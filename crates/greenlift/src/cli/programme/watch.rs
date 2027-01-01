@@ -97,7 +97,9 @@ impl Host {
                 }
                 Pass::Acting => "",
             };
-            eprintln!("greenlift: warning: launch record not read: {why}{consequence}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: warning: launch record not read: {why}{consequence}"
+            ));
         }
         let actors = strict.unwrap_or_else(|| {
             read.records
@@ -248,9 +250,9 @@ fn known_checkouts(sources: &TicketSources<'_>) -> Vec<PathBuf> {
         .unwrap_or_else(|error| {
             // An acting watch runs every minute: only a listing says it.
             if sources.pass == Pass::Listing {
-                eprintln!(
+                crate::cli::ctx::say(format_args!(
                     "greenlift: warning: {error}; a ticket in another repository reads `no claim`"
-                );
+                ));
             }
             BTreeMap::new()
         });
@@ -385,12 +387,12 @@ fn unclaimed_rows(
                 Ok(false) => Mark::NoClaim,
                 Err(why) => {
                     if sources.pass == Pass::Listing {
-                        eprintln!(
+                        crate::cli::ctx::say(format_args!(
                             "greenlift: warning: ticket {} of {} not read, so its session is marked `no claim`: {}",
                             printable(&one.record.ticket),
                             printable(&one.record.session),
                             printable(&why)
-                        );
+                        ));
                     }
                     Mark::NoClaim
                 }
@@ -421,12 +423,12 @@ fn say_running(listed: &[Listed], programmes: &[Programme], running: &[Running<'
             }
             None => continue,
         };
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "{what} {}: pid {pid} still runs for {} {} and takes a host place; look: `ps -ww -o etime,command -p {pid}`; if it shows this session and it hangs, `kill {pid}` frees the place",
             printable(session),
             printable(&programmes[listing.programme].slug),
             printable(&row.watched.tickets.join(",")),
-        );
+        ));
     }
 }
 
@@ -622,7 +624,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             }
             // One unreadable programme must not stop the others' resumes.
             Err(error) if scope == Scope::All && acting => {
-                eprintln!("greenlift: {}: {error}", programme.slug);
+                crate::cli::ctx::say(format_args!("greenlift: {}: {error}", programme.slug));
                 failed = true;
             }
             Err(error) => return Err(error),
@@ -644,13 +646,18 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         if !acting {
             return Err(error);
         }
-        eprintln!("greenlift: could not write the listing: {error}");
+        crate::cli::ctx::say(format_args!(
+            "greenlift: could not write the listing: {error}"
+        ));
     }
     if !acting {
         say_running(&listed, &programmes, &running);
     }
     if listed.is_empty() && scope == Scope::One && args.format == Format::Text {
-        eprintln!("no sessions hold a work claim in {}", programmes[0].slug);
+        crate::cli::ctx::say(format_args!(
+            "no sessions hold a work claim in {}",
+            programmes[0].slug
+        ));
     }
     if !acting {
         return Ok(CliOutcome::Accepted);
@@ -670,7 +677,9 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             crate::cli::ctx::load_price_table,
         ),
         Err(error) => {
-            eprintln!("greenlift: daily spend unread, no budget step this tick: {error}");
+            crate::cli::ctx::say(format_args!(
+                "greenlift: daily spend unread, no budget step this tick: {error}"
+            ));
             None
         }
     };
@@ -712,7 +721,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             }]
         });
         for action in actions {
-            eprintln!("{}", action.line());
+            crate::cli::ctx::say(action.line());
             failed |= action.failed();
             if action.logged() {
                 let at = now_unix();
@@ -748,7 +757,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             budget_step,
         };
         for action in roots::tick(&pass) {
-            eprintln!("{}", action.line());
+            crate::cli::ctx::say(action.line());
             failed |= action.failed();
             if action.logged() {
                 log.push(rules::log_line(now_unix(), "-", &action, &[]));
@@ -758,15 +767,15 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         // non-zero (f68): read under `--all` alone, since the files name no
         // programme and a `watch <slug>` must not take another's.
         for action in exited_resumes(&host, &watch_dir) {
-            eprintln!("{}", action.line());
+            crate::cli::ctx::say(action.line());
             log.push(rules::log_line(now_unix(), "-", &action, &[]));
         }
     }
     if let Err(error) = rules::append_log(&rules::log_path(&watch_dir), &log) {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "greenlift: could not write {}: {error}",
             rules::log_path(&watch_dir).display()
-        );
+        ));
     }
     // Best effort and never the tick's exit code: herdr only shows work. Only
     // the all-programmes resuming tick sweeps, not a person's single watch,
@@ -852,18 +861,21 @@ fn skip_summary(state_dir: &Path, dead: &[Dead], stop: Option<&Stop>) {
         return;
     }
     if let (Some(stop), false) = (stop, held.is_empty()) {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "skipped {} dead driver(s): orchestrator stopped ({}); {}",
             held.len(),
             stop.source.word(),
             stop.hint()
-        );
+        ));
     }
     // A marker that cannot be written only repeats the line next tick: say so.
     let written = greenlift_programme::programme::orchestrator::ensure_dir(state_dir)
         .and_then(|_| std::fs::write(&file, text));
     if let Err(error) = written {
-        eprintln!("greenlift: could not write {}: {error}", file.display());
+        crate::cli::ctx::say(format_args!(
+            "greenlift: could not write {}: {error}",
+            file.display()
+        ));
     }
 }
 
@@ -874,7 +886,7 @@ fn say_unknown_actors(listed: &[Listed]) {
         .iter()
         .filter(|listing| listing.row.actor && listing.row.state == State::Unknown)
     {
-        eprintln!(
+        crate::cli::ctx::say(format_args!(
             "unknown {}: runs in a cluster actor, no process here; never freed or relaunched; resume: {}",
             printable(&listing.row.watched.session),
             listing
@@ -882,7 +894,7 @@ fn say_unknown_actors(listed: &[Listed]) {
                 .resume
                 .as_deref()
                 .map_or_else(|| "none recorded".to_string(), printable)
-        );
+        ));
     }
 }
 

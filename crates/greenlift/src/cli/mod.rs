@@ -17,6 +17,7 @@ pub(crate) mod host_slots;
 pub(crate) mod install;
 pub(crate) mod learn;
 pub(crate) mod native;
+#[deny(clippy::print_stderr)]
 pub(crate) mod orchestrator;
 pub(crate) mod outcome;
 pub(crate) mod plan;

@@ -309,6 +309,11 @@ fn a_ticket_that_came_due_brings_its_repository_back() {
             removed.expect("removed").wake = "2026-12-01".parse().ok();
         })
         .expect("listed");
+    // Under --json the note goes to stderr, with one newline and no blank line.
+    let (_, stdout, stderr) = world.run(&["drive", "--all", "--dry-run", "--json"]);
+    assert!(!stdout.contains("would clone"), "{stdout}");
+    assert!(stderr.contains("would clone alpha\n"), "{stderr}");
+    assert!(!stderr.contains("\n\n"), "{stderr}");
     let (code, stdout, stderr) = world.run(&["drive", "--all"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("alpha/p: launched t1"), "{stdout}{stderr}");

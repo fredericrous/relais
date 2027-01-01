@@ -267,7 +267,10 @@ fn skip_once(state_dir: &Path, key: &str) -> bool {
         // Said again next tick, deliberately: a failure that lasts stays
         // in sight.
         Err(error) => {
-            eprintln!("greenlift: could not write {}: {error}", marker.display());
+            crate::cli::ctx::say(format_args!(
+                "greenlift: could not write {}: {error}",
+                marker.display()
+            ));
             true
         }
     }

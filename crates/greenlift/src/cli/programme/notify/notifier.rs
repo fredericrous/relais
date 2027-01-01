@@ -39,7 +39,7 @@ impl<'a> Notifier<'a> {
     ) -> Result<Self, Ran> {
         let lock = Self::lock(files, args)?;
         let fail = |line: String| {
-            eprintln!("{line}");
+            crate::cli::ctx::say(line);
             Ran {
                 failed: true,
                 ..Ran::default()
@@ -88,7 +88,7 @@ impl<'a> Notifier<'a> {
             return Ok(None);
         }
         let failed = |line: String| {
-            eprintln!("{line}");
+            crate::cli::ctx::say(line);
             Ran {
                 failed: true,
                 ..Ran::default()
@@ -143,17 +143,17 @@ impl<'a> Notifier<'a> {
                 let today = self.clock.now.format("%Y-%m-%d").to_string();
                 let said = self.state.absent_said.as_deref() == Some(today.as_str());
                 if self.args.caller == Caller::Command || !said {
-                    eprintln!(
+                    crate::cli::ctx::say(format_args!(
                         "notify: no webhook file at {}; pages and the digest are off until it exists (see the sessions webhook steps in docs/plans/2026-12-08-session-notifier.md)",
                         path.display()
-                    );
+                    ));
                     self.state.absent_said = Some(today);
                 }
                 self.ran.digest = DigestOutcome::Off;
                 None
             }
             Webhook::Refused(line) => {
-                eprintln!("{line}");
+                crate::cli::ctx::say(line);
                 self.ran.refused_file = true;
                 self.ran.digest = DigestOutcome::Off;
                 None
@@ -174,7 +174,9 @@ impl<'a> Notifier<'a> {
         let mut posts = 0;
         for line in rules::scan(&self.bytes, from) {
             let Some(event) = &line.value else {
-                eprintln!("notify: events.jsonl: a line that is not a JSON object, skipped");
+                crate::cli::ctx::say(
+                    "notify: events.jsonl: a line that is not a JSON object, skipped",
+                );
                 cursor = line.end;
                 continue;
             };
@@ -264,7 +266,7 @@ impl<'a> Notifier<'a> {
 
     /// Says a failed post and records it.
     fn failure(&mut self, what: &str, why: String) {
-        eprintln!("notify: post failed for {what}: {why}");
+        crate::cli::ctx::say(format_args!("notify: post failed for {what}: {why}"));
         self.state.last_error = Some(why);
         self.ran.failed = true;
     }
@@ -273,7 +275,9 @@ impl<'a> Notifier<'a> {
     fn signalled(&mut self) -> bool {
         match interrupt::pending() {
             Some(signal) => {
-                eprintln!("notify: stopped on a signal; the rest waits for the next run");
+                crate::cli::ctx::say(
+                    "notify: stopped on a signal; the rest waits for the next run",
+                );
                 self.ran.stopped = Some(Stopped::Signal(signal));
                 true
             }
@@ -289,7 +293,7 @@ impl<'a> Notifier<'a> {
             if let Err(error) = writeln!(stdout, "{body}") {
                 // A closed pipe (`| head -1`) ends the output, quietly.
                 if error.kind() != std::io::ErrorKind::BrokenPipe {
-                    eprintln!("notify: stdout: {error}");
+                    crate::cli::ctx::say(format_args!("notify: stdout: {error}"));
                 }
             }
             return None;
@@ -315,10 +319,10 @@ impl<'a> Notifier<'a> {
             .map(|at| rules::head_hash(&self.bytes[..at]));
         if !self.args.dry_run {
             if let Err(error) = write_state(&self.files.state, &self.state) {
-                eprintln!(
+                crate::cli::ctx::say(format_args!(
                     "notify: could not write {}: {error}",
                     self.files.state.display()
-                );
+                ));
                 self.ran.failed = true;
             }
         }
@@ -332,7 +336,7 @@ impl<'a> Notifier<'a> {
             ),
         };
         if !self.args.quiet || self.ran.failed || self.ran.refused_file {
-            eprintln!("{line}");
+            crate::cli::ctx::say(line);
         }
         self.ran
     }

@@ -6913,6 +6913,125 @@ fn a_tick_that_warns_from_the_programme_crate_exits_the_same_with_a_closed_stder
     assert_eq!(text(&closed.stdout), text(&open.stdout), "{said}");
 }
 
+/// Removes `path`; one that is not there is removed already.
+fn remove_if_there(path: &Path) {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            panic!("{}: {error}", path.display())
+        }
+        _ => {}
+    }
+}
+
+/// The tick's budget, drive and notify lines are lost with a closed stderr,
+/// and nothing else: the pass still runs and the exit status stays.
+#[test]
+fn a_tick_that_says_budget_drive_and_notify_lines_exits_the_same_with_a_closed_stderr() {
+    let world = World::new("tick-epipe");
+    // `p` loads and starts nothing: no ticket of it is due.
+    for id in ["t1", "t2", "t3"] {
+        let later = ticket("open", "", "Later").replace(
+            "blocked_by = []\n",
+            "blocked_by = []\ndue = \"2999-01-01\"\n",
+        );
+        std::fs::write(world.map_dir().join(format!("{id}.md")), later).expect("ticket");
+    }
+    git(&world.repo(), &["commit", "-q", "-am", "later"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    // `q` is approved and does not load.
+    let broken = sibling_with_ticket(&world, "beta", "open");
+    let dir = broken.join("docs/programmes/q");
+    std::fs::write(dir.join("map.md"), MAP).expect("map");
+    // Not UTF-8: the read of the map fails.
+    std::fs::write(dir.join("b1.md"), [0xff]).expect("ticket");
+    git(&broken, &["add", "-A"]);
+    git(&broken, &["commit", "-q", "-m", "broken"]);
+    git(&broken, &["push", "-q", "origin", "main"]);
+    let root = world.root.to_str().expect("utf8");
+    let budget = world.state.join("orchestrator/budget.json");
+    let command = || {
+        // The budget warning is said once a day.
+        remove_if_there(&budget);
+        let mut command = world.command(&["tick", "--root", root]);
+        command
+            .env("HOME", world.root.join("no-home"))
+            .env("GREENLIFT_SWEEP_SCRIPT", world.root.join("no-sweep.py"))
+            .env("GREENLIFT_ORCHESTRATOR_SPEND", "neither");
+        command
+    };
+    let logged = || -> usize {
+        std::fs::read_dir(world.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("pass.log")).ok())
+            .map(|log| log.lines().count())
+            .sum()
+    };
+    // The first run does what only happens once: compare the ones after it.
+    command().output().expect("greenlift runs");
+    let open = command().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("GREENLIFT_ORCHESTRATOR_SPEND="), "{said}");
+    assert!(said.contains("drive failed for: "), "{said}");
+    assert!(said.contains("notify: "), "{said}");
+    let before = logged();
+    let closed = command()
+        .stderr(closed_pipe())
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(closed.status.code(), open.status.code(), "{said}");
+    assert_eq!(text(&closed.stdout), text(&open.stdout), "{said}");
+    assert!(logged() > before, "{said}");
+    // `2>&1 | head`: both streams on the closed pipe.
+    let both = command()
+        .stdout(closed_pipe())
+        .stderr(closed_pipe())
+        .status()
+        .expect("greenlift runs");
+    assert_eq!(both.code(), open.status.code(), "{said}");
+}
+
+/// The line about a `stranded.log` that cannot be rotated is lost with a
+/// closed stderr, and the tick goes on.
+#[test]
+fn a_tick_that_cannot_rotate_the_stranded_log_exits_the_same_with_a_closed_stderr() {
+    let world = World::new("rotate-epipe");
+    let dir = world.state.join("orchestrator");
+    // A directory where the older log goes: the rename fails.
+    std::fs::create_dir_all(dir.join("stranded.log.1")).expect("state");
+    // Over the rotation limit and not writable: no child is started.
+    let log = dir.join("stranded.log");
+    std::fs::write(&log, vec![b'x'; 300 * 1024]).expect("log");
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o400)).expect("mode");
+    // Nothing is launched: the map is a proposal.
+    let map = world.map_dir().join("map.md");
+    std::fs::write(&map, MAP.replace("\"approved\"\n", "\"proposed\"\n")).expect("map");
+    git(&world.repo(), &["commit", "-q", "-am", "proposed"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let root = world.root.to_str().expect("utf8");
+    let command = || {
+        // Due again, and no pass stands for one that still runs.
+        remove_if_there(&dir.join("stranded.stamp"));
+        remove_if_there(&dir.join("stranded.pid"));
+        let mut command = world.command(&["tick", "--root", root, "--quiet"]);
+        command
+            .env("HOME", world.root.join("no-home"))
+            .env("GREENLIFT_SWEEP_SCRIPT", world.root.join("no-sweep.py"));
+        command
+    };
+    // The first run does what only happens once: compare the ones after it.
+    command().output().expect("greenlift runs");
+    let open = command().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("could not rotate "), "{said}");
+    let closed = command()
+        .stderr(closed_pipe())
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(closed.status.code(), open.status.code(), "{said}");
+    assert_eq!(text(&closed.stdout), text(&open.stdout), "{said}");
+}
+
 /// A hand-run `reap` of `world` held in `git worktree remove`, in a process
 /// group of its own, and the worktree it is removing. The fake removes it
 /// once `$FAKE_DIR/release` exists; unreleased, it fails after 180 s without
