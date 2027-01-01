@@ -33,7 +33,6 @@ use greenlift_programme::programme::Effects;
 use serde_json::json;
 
 use super::super::check::headed_lines;
-use super::super::holders::escaped;
 use super::super::now_unix;
 use super::listing::Row;
 use super::{next_line, said_line, say_failure, Context, Selected};
@@ -268,11 +267,11 @@ impl<'a> FleetHold<'a> {
 
     /// Says a skipped-record or fence-marker line once a pass, whatever
     /// `--quiet` says, as the pass's other causes. Lines are told apart before
-    /// they are escaped.
+    /// they are escaped, so two names that print alike are both said.
     fn say_once(&self, line: String) {
         let mut said = self.said.borrow_mut();
         if !said.contains(&line) {
-            crate::cli::ctx::say(escaped(&line));
+            crate::cli::ctx::say(said_line(&line));
             said.insert(line);
         }
     }
@@ -318,7 +317,7 @@ impl<'a> FleetHold<'a> {
                     .inspect(|launches| {
                         for entry in &launches.skipped {
                             self.say_once(format!(
-                                "greenlift: stranded: skipped launch record {entry}; \
+                                "skipped launch record {entry}; \
                                  a ticket with no readable record waits"
                             ));
                         }
@@ -348,7 +347,7 @@ impl<'a> FleetHold<'a> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
             Err(error) => {
                 self.say_once(format!(
-                    "greenlift: stranded: fence marker not read: {}: {error}; \
+                    "fence marker not read: {}: {error}; \
                      its ticket branch waits",
                     marker.display()
                 ));
@@ -483,9 +482,9 @@ fn looked_up(cause: &ForgeError) -> Option<String> {
     }
 }
 
-/// A branch's cause, not yet escaped.
+/// A branch's cause, before [`said_line`] heads and escapes it.
 fn cause_line(repo: &str, branch: &str, cause: &ForgeError) -> String {
-    format!("greenlift: stranded: {repo} {branch}: {cause}")
+    format!("{repo} {branch}: {cause}")
 }
 
 /// Says one branch's causes on stderr, whatever `--quiet` says, each distinct
@@ -498,7 +497,7 @@ fn say_causes(selected: &Selected, name: &str, causes: &[ForgeError], mut ci_wai
         if !said.insert(line.clone()) {
             continue;
         }
-        crate::cli::ctx::say(escaped(&line));
+        crate::cli::ctx::say(said_line(&line));
         let next = match cause.operation() {
             Some(Operation::CiWait) => ci_wait.take(),
             Some(

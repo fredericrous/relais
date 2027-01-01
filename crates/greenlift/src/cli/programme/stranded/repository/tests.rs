@@ -169,7 +169,7 @@ fn a_skipped_launch_record_is_said_beside_an_unchanged_answer() {
     let broken = launches.join("bb02.launch.json");
     std::fs::write(&broken, "not json").expect("broken");
     let skipped = format!(
-        "greenlift: stranded: skipped launch record {}: not read: expected ident at line 1 \
+        "skipped launch record {}: not read: expected ident at line 1 \
          column 2; a ticket with no readable record waits",
         broken.display()
     );
@@ -193,7 +193,7 @@ fn a_fence_marker_that_cannot_be_read_is_said() {
     let said = RefCell::default();
     assert_eq!(hold(&said, &dir, Ok(None)).holds("prog/p/t1"), None);
     let wanted = format!(
-        "greenlift: stranded: fence marker not read: {}: Not a directory (os error 20); \
+        "fence marker not read: {}: Not a directory (os error 20); \
          its ticket branch waits",
         own.join("fenced-aa01").display()
     );
@@ -301,7 +301,18 @@ fn a_cause_line_is_one_line_whatever_its_names_hold() {
     let shown = "al\\npha\\r\\u{1b}";
     let cause = ForgeError::Interrupted;
     assert_eq!(
-        escaped(&cause_line(odd, odd, &cause)),
+        said_line(&cause_line(odd, odd, &cause)),
         format!("greenlift: stranded: {shown} {shown}: {cause}")
     );
+}
+
+#[test]
+fn lines_that_print_alike_are_told_apart() {
+    let dir = greenlift_core::test_support::short_temp_dir("stranded-alike");
+    let said = RefCell::default();
+    let once = hold(&said, &dir, Ok(None));
+    for line in ["a\nb", "a\\nb", "a\nb"] {
+        once.say_once(line.to_string());
+    }
+    assert_eq!(lines(&said), ["a\nb", "a\\nb"]);
 }

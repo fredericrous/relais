@@ -922,7 +922,6 @@ fn a_repository_name_with_control_characters_splits_no_stderr_line() {
     let odd = "al\npha\r\u{1b}";
     let clone = world.path("repos").join(odd);
     std::fs::rename(plain, &clone).expect("rename");
-    std::fs::write(world.path("boards").join(odd), "[]\n").expect("board");
     // The board fails too, so a failure and its `next:` carry the name.
     world.script(
         "greenbelay",
