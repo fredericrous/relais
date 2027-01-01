@@ -24,7 +24,7 @@ use greenlift_core::procs::{
 };
 use serde_json::json;
 
-use super::say::say;
+use super::say::{say, shown_path};
 use super::Effects;
 
 mod gates;
@@ -769,10 +769,7 @@ pub(crate) fn remove_recorded(
     let cleared = || {
         let line = json!({"path": path, "cleared": true, "time": now_secs()});
         if let Err(cause) = append(&removing, &line) {
-            say(format_args!(
-                "greenlift: reap: could not clear the attempt on {}: {cause}",
-                path.display()
-            ));
+            say(format_args!("{}", clear_failed_line(&path, &cause)));
         }
     };
     // A failed watch-del is ignored, as sweep.py ignores it (it logs only).
@@ -802,9 +799,29 @@ pub(crate) fn remove_recorded(
     }
 }
 
+/// The line said when a removal that failed stays recorded as under way.
+fn clear_failed_line(path: &Path, cause: &dyn std::fmt::Display) -> String {
+    format!(
+        "greenlift: reap: could not clear the attempt on {}: {cause}",
+        shown_path(path)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clear_failure_line_escapes_control_characters_in_its_path() {
+        assert_eq!(
+            clear_failed_line(Path::new("/r/a\nb\rc\u{1b}d"), &"denied"),
+            r"greenlift: reap: could not clear the attempt on /r/a\nb\rc\u{1b}d: denied"
+        );
+        assert_eq!(
+            clear_failed_line(Path::new(r#"/r/my dir/é 'q' "d" \x"#), &"denied"),
+            r#"greenlift: reap: could not clear the attempt on /r/my dir/é 'q' "d" \x: denied"#
+        );
+    }
 
     #[test]
     fn a_program_that_cannot_start_is_said_as_a_sentence() {

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,11 @@ chalky-lodge escaped the slug and repository names of the `reap` and `stranded` 
 
 A test gives each print a path holding `\n`, `\r` and ESC and finds the line whole, with the control characters escaped.
 
+## Resolution
+
+gist: the reap's "could not clear the attempt on" line and the give-back's "could not delete" and "could not move … aside" messages spell out the control characters of their path.
+
+- Each message is built by one function that shows its path through `shown_path`, the programme crate's escape. It applies the same rule as the CLI's `holders::escaped`, which this crate cannot call. `shown_path` moved from `load/origins.rs` to `say.rs`, because `reap` importing `load` closes a module cycle.
+- "could not move … aside" is the sibling of the "could not delete" message, on the same kind of path, so it is escaped too.
+- Tests give each builder a path holding `\n`, `\r` and ESC and compare the whole line. The failures themselves are not provoked.
+- Plan: `docs/plans/2027-01-01-reap-path-prints-escape.md`. relais run `run-663fffded5cc2-c80` ended `blocked` on a host-slot wait; its candidate was applied by hand.

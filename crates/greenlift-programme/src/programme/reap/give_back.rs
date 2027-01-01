@@ -23,7 +23,7 @@ use super::{
     PROBE_WALL,
 };
 use crate::programme::disk_floor::human;
-use crate::programme::say::say;
+use crate::programme::say::{say, shown_path};
 use crate::programme::worktree_budget::{MeasureSource, NewMeasure};
 use crate::programme::Effects;
 
@@ -183,12 +183,20 @@ fn clear_leftovers(git_dir: &Path) {
         if entry.file_name().to_string_lossy().starts_with(LEFTOVER) {
             if let Err(error) = std::fs::remove_dir_all(entry.path()) {
                 say(format_args!(
-                    "greenlift: give back: could not delete {}: {error}",
-                    entry.path().display()
+                    "greenlift: give back: {}",
+                    delete_failed_line(&entry.path(), &error)
                 ));
             }
         }
     }
+}
+
+fn delete_failed_line(path: &Path, error: &dyn std::fmt::Display) -> String {
+    format!("could not delete {}: {error}", shown_path(path))
+}
+
+fn move_aside_failed_line(path: &Path, error: &dyn std::fmt::Display) -> String {
+    format!("could not move {} aside: {error}", shown_path(path))
 }
 
 /// `reap.lock` for a write, none for a dry run; `Err` is the note to say.
@@ -371,13 +379,13 @@ fn one(
         let aside = git_dir.join(format!("{LEFTOVER}{}-{index}", std::process::id()));
         if let Err(error) = std::fs::rename(dep, &aside) {
             return (
-                Outcome::Failed(format!("could not move {} aside: {error}", dep.display())),
+                Outcome::Failed(move_aside_failed_line(dep, &error)),
                 Some(full),
             );
         }
         if let Err(error) = std::fs::remove_dir_all(&aside) {
             return (
-                Outcome::Failed(format!("could not delete {}: {error}", aside.display())),
+                Outcome::Failed(delete_failed_line(&aside, &error)),
                 Some(full),
             );
         }
@@ -533,6 +541,33 @@ pub fn measure(
 mod tests {
     use super::super::tests::{ids, sh, world, Stub};
     use super::*;
+
+    const CONTROL: &str = "/r/a\nb\rc\u{1b}d";
+    const PLAIN: &str = r#"/r/my dir/é 'q' "d" \x"#;
+
+    #[test]
+    fn a_delete_failure_line_escapes_control_characters_in_its_path() {
+        assert_eq!(
+            delete_failed_line(Path::new(CONTROL), &"denied"),
+            r"could not delete /r/a\nb\rc\u{1b}d: denied"
+        );
+        assert_eq!(
+            delete_failed_line(Path::new(PLAIN), &"denied"),
+            r#"could not delete /r/my dir/é 'q' "d" \x: denied"#
+        );
+    }
+
+    #[test]
+    fn a_move_failure_line_escapes_control_characters_in_its_path() {
+        assert_eq!(
+            move_aside_failed_line(Path::new(CONTROL), &"denied"),
+            r"could not move /r/a\nb\rc\u{1b}d aside: denied"
+        );
+        assert_eq!(
+            move_aside_failed_line(Path::new(PLAIN), &"denied"),
+            r#"could not move /r/my dir/é 'q' "d" \x aside: denied"#
+        );
+    }
 
     /// A held worktree with an ignored, installed `node_modules`, pushed.
     fn held(fixture: &super::super::tests::World, id: &str) -> PathBuf {

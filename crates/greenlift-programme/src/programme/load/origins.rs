@@ -6,8 +6,8 @@ use super::super::repos::{self, Absent, Repos};
 use super::{
     checkout_state, choose, git_failed, git_stdout, is_removed, linked_worktrees, local_slugs,
     main_checkout, may_hold_programmes, origin_view, programme_path, programme_rel, read_error,
-    run_git_refusable, telling_line, Choice, Found, OriginView, Programme, ProgrammeError, Source,
-    Started,
+    run_git_refusable, shown_path, telling_line, Choice, Found, OriginView, Programme,
+    ProgrammeError, Source, Started,
 };
 use greenlift_core::procs::{Ended, ProcessEnd};
 use std::collections::{BTreeMap, BTreeSet};
@@ -258,20 +258,6 @@ fn ask_origin(
             }),
         }),
     }
-}
-
-/// `path` for a message of one line: each control character is escaped, and
-/// every other character is printed as it is.
-pub fn shown_path(path: &Path) -> String {
-    let mut shown = String::new();
-    for c in path.display().to_string().chars() {
-        if c.is_control() {
-            shown.extend(c.escape_default());
-        } else {
-            shown.push(c);
-        }
-    }
-    shown
 }
 
 /// The checkout whose origin a message offers to read: the first timed-out one
@@ -916,12 +902,6 @@ mod tests {
                 "budgeted: {budgeted}"
             );
         }
-    }
-
-    #[test]
-    fn only_control_characters_are_escaped_in_a_shown_path() {
-        assert_eq!(shown_path(Path::new("/r/a\nb\u{1b}c")), r"/r/a\nb\u{1b}c");
-        assert_eq!(shown_path(Path::new(r"/r/é '\")), r"/r/é '\");
     }
 
     #[test]
