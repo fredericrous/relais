@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,11 @@ Filed from the leftovers of [inland-nest](inland-nest-a-head-holding-a-newline-s
 ## Answer looks like
 
 A test with a note body holding an ESC (and a tab or another C0 character) finds it escaped in every printed line, while the `\n` and `\r` splits still head each line.
+
+## Resolution
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/nutmeg-bison-note-bodies-escape-control-characters.md
+
+gist: `headed_lines` escapes the control characters of each note line after the split, so an ESC or a tab quoted in a note no longer reaches the terminal raw.
+
+Each line of a note goes through `holders::escaped` after the `\n` and `\r` split and the blank-line filter, so the splits still head each line. A tab is escaped too, the one git indents a path list with included. `control_characters_of_a_note_line_are_escaped` covers ESC, tab and BEL through `headed_lines` and `listed_lines`, and fails without the escape. Plan: `docs/plans/2027-01-01-note-bodies-escape-control-characters.md`.
