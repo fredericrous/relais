@@ -1040,18 +1040,18 @@ impl Pass<'_> {
         }
     }
 
-    /// Whether the map repository's checkout holds the local branch `branch`.
-    /// A checkout that cannot be read holds none.
-    fn holds_local_branch(&self, branch: &str) -> bool {
-        greenlift_core::git::git_command(&self.disk.repo_dir)
-            .args([
-                "rev-parse",
-                "--verify",
-                "-q",
-                &format!("refs/heads/{branch}"),
-            ])
-            .output()
-            .is_ok_and(|out| out.status.success())
+    /// Whether the map repository's checkout holds the local branch
+    /// `branch`: `Err` carries why the checkout could not say.
+    fn holds_local_branch(&self, branch: &str) -> Result<bool, String> {
+        use greenlift_programme::programme::reap::{Real, Runner};
+        let full = format!("refs/heads/{branch}");
+        let args = ["rev-parse", "--verify", "-q", full.as_str()];
+        let out = Real.run("git", &args, &self.disk.repo_dir, Duration::from_secs(30))?;
+        match out.code {
+            0 => Ok(true),
+            1 => Ok(false),
+            code => Err(format!("git rev-parse exit {code}")),
+        }
     }
 
     /// Says a refused report: no event is made of it and its branch is not
@@ -1083,14 +1083,19 @@ impl Pass<'_> {
             "report of"
         };
         let end = if self.dry_run { "" } else { " refused" };
-        // The branch is named only when this checkout holds it; a line that
-        // cannot read the checkout claims nothing is left on it.
+        // The branch is named only when this checkout holds it; a checkout
+        // that cannot say is reported as unread, not as empty.
         let branch = format!("prog/{slug}/{id}");
-        let left = if self.holds_local_branch(&branch) {
-            format!("its commits stay unpushed on local branch {branch}")
-        } else {
-            "this checkout holds no local branch for it, so nothing is left unpushed here"
-                .to_string()
+        let left = match self.holds_local_branch(&branch) {
+            Ok(true) => format!("its commits stay unpushed on local branch {branch}"),
+            Ok(false) => {
+                "this checkout holds no local branch for it, so nothing is left unpushed here"
+                    .to_string()
+            }
+            Err(why) => format!(
+                "this checkout could not be read ({why}), so any commits on local branch \
+                 {branch} may stay unpushed"
+            ),
         };
         self.fleet
             .say_drive(&format!("{verb} {session}{end}: {id} is on {on}; {left}"));

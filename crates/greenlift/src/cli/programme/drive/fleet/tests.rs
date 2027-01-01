@@ -147,6 +147,39 @@ impl Scene {
         }
     }
 
+    /// A repository with one commit and no `prog/` branch, made once.
+    fn checkout(&self) -> PathBuf {
+        let repo = self.dir.join("checkout");
+        if !repo.exists() {
+            std::fs::create_dir_all(&repo).expect("checkout");
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "init",
+                ][..],
+            ] {
+                let out = greenlift_core::git::git_command(&repo)
+                    .args(args)
+                    .output()
+                    .expect("git runs");
+                assert!(out.status.success(), "git {args:?}");
+            }
+        }
+        repo
+    }
+
     fn fleet(&self, node: &str, by: RunBy) -> Fleet {
         fleet_on(&self.fake, node, &self.dir, by)
     }
@@ -270,6 +303,7 @@ impl Scene {
             fleet_rows: rows,
             report: &mut report,
         };
+        pass.disk.repo_dir = self.checkout();
         step(&mut pass)
     }
 }
@@ -2724,6 +2758,19 @@ fn a_refused_report_names_the_local_branch_only_when_the_checkout_holds_it() {
         said(&fleet)
     };
     assert_eq!(said_now(), [REFUSED_ON_HOMELAB]);
+    let unread = scene.dir.join("no-such-checkout");
+    let fleet = scene.fleet("mac", RunBy::Hand);
+    scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
+        pass.disk.repo_dir = unread.clone();
+        pass.say_refused("t1", "other", Some("homelab"));
+    });
+    let lines = said(&fleet);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("this checkout could not be read")
+            && lines[0].contains("may stay unpushed"),
+        "{lines:?}"
+    );
     std::fs::remove_dir_all(scene.dir.join("own")).expect("forget the said marker");
     git(&["branch", "prog/p/t1"]);
     assert_eq!(
