@@ -914,3 +914,41 @@ fn a_sigint_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
 fn a_sigterm_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
     a_signal_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock(libc::SIGTERM);
 }
+
+#[test]
+fn a_repository_name_with_control_characters_splits_no_stderr_line() {
+    let world = World::new();
+    let plain = world.repository("widget");
+    let odd = "al\npha\r\u{1b}";
+    let clone = world.path("repos").join(odd);
+    std::fs::rename(plain, &clone).expect("rename");
+    std::fs::write(world.path("boards").join(odd), "[]\n").expect("board");
+    // The board fails too, so a failure and its `next:` carry the name.
+    world.script(
+        "greenbelay",
+        "#!/bin/sh\necho 'cannot read the repository' >&2\necho '[]'\n",
+    );
+
+    let out = world.stranded(&["--dry-run"]);
+    let said = text(&out.stderr);
+    assert!(!said.contains('\u{1b}') && !said.contains('\r'), "{said:?}");
+    for line in said.lines().filter(|line| !line.is_empty()) {
+        assert!(
+            line.starts_with("greenlift:") || line.starts_with("next:"),
+            "{line:?} in {said:?}"
+        );
+    }
+    let shown = "al\\npha\\r\\u{1b}";
+    for wanted in [
+        format!("greenlift: stranded: {shown}: fetching origin\n"),
+        format!("greenlift: stranded: {shown}: greenbelay board: cannot read the repository\n"),
+    ] {
+        assert!(said.contains(&wanted), "{wanted:?} in {said:?}");
+    }
+    assert!(
+        said.lines().any(|line| line.starts_with("next: ")
+            && line.contains(shown)
+            && line.ends_with("  # escaped, not runnable as pasted")),
+        "{said:?}"
+    );
+}

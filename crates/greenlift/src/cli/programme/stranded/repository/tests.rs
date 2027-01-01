@@ -294,3 +294,14 @@ fn every_line_of_a_pulls_note_keeps_the_head() {
         ]
     );
 }
+
+#[test]
+fn a_cause_line_is_one_line_whatever_its_names_hold() {
+    let odd = "al\npha\r\u{1b}";
+    let shown = "al\\npha\\r\\u{1b}";
+    let cause = ForgeError::Interrupted;
+    assert_eq!(
+        escaped(&cause_line(odd, odd, &cause)),
+        format!("greenlift: stranded: {shown} {shown}: {cause}")
+    );
+}
