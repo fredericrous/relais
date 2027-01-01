@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit db19e4fe4715a5906d6c29c3e2f12195db67d827
+tree 71db19837e4f6d58bac9c2a454983e0a942f5ccf
+canon bd34345084ec2dc1929a8d52d0f0c8bcabb274d5
+patch 52294837d5b0b477cc0fcc8f31fc8f0385447b89
+plan docs/plans/2027-01-01-cutover-commands-do-not-trap.md 68a919abc449997752985d551cf98ce8f4283844ef05182c8d9749927fba54bb
+review by-patch 7bb90e64869e4b27b235b2467f470e26f41337d00a35e12273f139a46cbabd2b
+code-review backend by-patch 7bb90e64869e4b27b235b2467f470e26f41337d00a35e12273f139a46cbabd2b
+code-review lang:python by-patch 7bb90e64869e4b27b235b2467f470e26f41337d00a35e12273f139a46cbabd2b
+code-review unix by-patch 7bb90e64869e4b27b235b2467f470e26f41337d00a35e12273f139a46cbabd2b
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA0tclA7oRInJKNZSbkhiNFrnjVwU5SKhx5MGPjvy0r+
+85B4PsZJw3IGOsSwsgi1YsyK35QOq8JX17xIifW9JVDQ==
+-----END SSH SIGNATURE-----
