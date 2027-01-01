@@ -52,16 +52,16 @@ pub(super) fn heal_merge_driver(dir: &Path) {
     let greenlift = match std::env::current_exe() {
         Ok(path) => path,
         Err(error) => {
-            eprintln!(
+            say(format_args!(
                 "greenlift: warning: could not locate this binary to set the programme-map merge driver ({error}); run: {}",
                 greenlift_programme::programme::merge_driver::FIX_COMMAND
-            );
+            ));
             return;
         }
     };
     let outcome = greenlift_programme::programme::merge_driver::heal(dir, &greenlift);
     if let Some(line) = greenlift_programme::programme::merge_driver::heal_line(&outcome) {
-        eprintln!("{line}");
+        say(line);
     }
 }
 
@@ -91,21 +91,21 @@ pub(super) fn refresh_session_best_effort(
 ) {
     let pass = greenlift::shared_state::node::refresh_session(state, store, session, now, None);
     if let Err(error) = pass.shared {
-        eprintln!("greenlift: warning: shared claims: {error}");
+        say(format_args!("greenlift: warning: shared claims: {error}"));
     }
     match pass.local {
         Ok(pass) => {
             for line in pass.failure_lines() {
-                eprintln!("greenlift: warning: {line}");
+                say(format_args!("greenlift: warning: {line}"));
             }
             let busy = pass.skipped.saturating_sub(pass.failures.len());
             if busy > 0 {
-                eprintln!(
+                say(format_args!(
                     "greenlift: warning: {busy} programme(s) were busy; your other claims there refresh at your next claim"
-                );
+                ));
             }
         }
-        Err(error) => eprintln!("greenlift: warning: claims: {error}"),
+        Err(error) => say(format_args!("greenlift: warning: claims: {error}")),
     }
 }
 
@@ -244,11 +244,11 @@ pub(super) fn unmigrated_state_lines() -> Option<[String; 5]> {
 /// tickets already being worked. None when the pass may run.
 pub(super) fn refuse_unmigrated(pass: &str) -> Option<CliOutcome> {
     let lines = unmigrated_state_lines()?;
-    eprintln!(
+    say(format_args!(
         "greenlift: refused: programme {pass}: relais state is not migrated; nothing started"
-    );
+    ));
     for line in &lines {
-        eprintln!("{line}");
+        say(line);
     }
     Some(CliOutcome::Blocked)
 }

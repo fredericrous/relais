@@ -2227,18 +2227,10 @@ fn a_signal_while_the_session_starts_leaves_it_the_claim() {
 impl World {
     /// A launch whose stderr has no reader, so every write to it fails.
     fn launch_closed(&self, extra: &[&str]) -> Output {
-        let (reader, writer) = std::io::pipe().expect("a pipe");
-        drop(reader);
         let mut args = self.launch_args();
         args.extend(extra.iter().map(|s| (*s).to_string()));
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.command(&args)
-            .stdout(Stdio::piped())
-            .stderr(writer)
-            .spawn()
-            .expect("greenlift runs")
-            .wait_with_output()
-            .expect("greenlift ends")
+        closed(self.command(&args))
     }
 
     /// That the driver no longer holds any ticket.
@@ -2380,4 +2372,218 @@ fn a_launch_with_no_report_and_stderr_closed_leaves_no_claim() {
     let session = session_of(&world.argv());
     assert_eq!(world.holds(&session)["programme"], Value::Null);
     world.assert_driver_released();
+}
+
+/// Runs `command` with a stderr that has no reader, so every write to it
+/// fails.
+fn closed(mut command: Command) -> Output {
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    command
+        .stdout(Stdio::piped())
+        .stderr(writer)
+        .spawn()
+        .expect("greenlift runs")
+        .wait_with_output()
+        .expect("greenlift ends")
+}
+
+impl World {
+    /// `verb p t2 --dir <repo> --session <session>`.
+    fn on_t2(&self, verb: &str, session: &str) -> Command {
+        let repo = self.repo();
+        self.command(&[
+            verb,
+            "p",
+            "t2",
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--session",
+            session,
+        ])
+    }
+
+    /// A detached launch of t2 whose session has reported and ended, its
+    /// claim still held: the session id.
+    fn ended_with_a_leftover_claim(&self) -> String {
+        self.claim("t2", DRIVER);
+        self.result("DONE https://example.com/pull/7", false);
+        let out = self.launch(&["--detach"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let session = session_of_started(&out);
+        let exit = self.exit_file(&session);
+        assert!(
+            greenlift_core::test_support::wait_until(Duration::from_secs(60), || {
+                std::fs::read_to_string(&exit).is_ok_and(|status| !status.trim().is_empty())
+            }),
+            "no exit status"
+        );
+        assert_eq!(self.holds(&session)["programme"]["ticket"], "t2");
+        session
+    }
+
+    fn exit_file(&self, session: &str) -> PathBuf {
+        self.state.join("launches").join(format!("{session}.exit"))
+    }
+
+    /// `programme wait p t2`.
+    fn wait_t2(&self) -> Command {
+        let repo = self.repo();
+        self.command(&["wait", "p", "t2", "--dir", repo.to_str().expect("utf8")])
+    }
+}
+
+/// The session id of a detached launch's `started <id> ...` line.
+fn session_of_started(out: &Output) -> String {
+    let stdout = text(&out.stdout);
+    stdout
+        .strip_prefix("started ")
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_else(|| panic!("{stdout}"))
+        .to_string()
+}
+
+#[test]
+fn a_host_place_warning_with_stderr_closed_still_starts_the_session() {
+    let started = |tag: &str| {
+        let world = World::new(tag);
+        world.claim("t2", DRIVER);
+        world.result("DONE https://example.com/pull/7", false);
+        let mut command = world.launch_by_hand(&["--detach"]);
+        command.env("GREENLIFT_DRIVE_SESSION_HEADROOM", "many");
+        (world, command)
+    };
+    let (_open_world, mut command) = started("open-place");
+    let open = command.output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("GREENLIFT_DRIVE_SESSION_HEADROOM"), "{said}");
+    assert_eq!(open.status.code(), Some(0), "{said}");
+
+    let (world, command) = started("closed-place");
+    let out = closed(command);
+    assert_eq!(out.status.code(), open.status.code());
+    let session = session_of_started(&out);
+    assert!(
+        greenlift_core::test_support::wait_until(Duration::from_secs(60), || world
+            .out
+            .join("done")
+            .exists()),
+        "the session never ended"
+    );
+    assert_eq!(world.holds(&session)["programme"]["ticket"], "t2");
+    world.assert_driver_released();
+}
+
+#[test]
+fn a_claim_with_stderr_closed_is_held() {
+    let open_world = World::new("open-claim");
+    let open = open_world
+        .on_t2("claim", "sess-a")
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stderr));
+    assert!(!open.stderr.is_empty());
+
+    let world = World::new("closed-claim");
+    let out = closed(world.on_t2("claim", "sess-a"));
+    assert_eq!(out.status.code(), open.status.code());
+    assert_eq!(world.holds("sess-a")["programme"]["ticket"], "t2");
+}
+
+#[test]
+fn a_release_by_the_holder_with_stderr_closed_releases_the_claim() {
+    let open_world = World::new("open-release");
+    open_world.claim("t2", "sess-a");
+    let open = open_world
+        .on_t2("release", "sess-a")
+        .output()
+        .expect("greenlift runs");
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stderr));
+    assert!(!open.stderr.is_empty());
+
+    let world = World::new("closed-release");
+    world.claim("t2", "sess-a");
+    let out = closed(world.on_t2("release", "sess-a"));
+    assert_eq!(out.status.code(), open.status.code());
+    let held = world.holds("sess-a");
+    assert!(held["programme"].is_null(), "{held}");
+}
+
+#[test]
+fn a_release_by_another_session_with_stderr_closed_keeps_the_claim() {
+    let world = World::new("closed-release-other");
+    world.claim("t2", "sess-a");
+    let open = world
+        .on_t2("release", "sess-b")
+        .output()
+        .expect("greenlift runs");
+    assert!(!open.stderr.is_empty());
+
+    let out = closed(world.on_t2("release", "sess-b"));
+    assert_eq!(out.status.code(), open.status.code());
+    assert_eq!(world.holds("sess-a")["programme"]["ticket"], "t2");
+}
+
+#[test]
+fn a_wait_past_a_bad_record_with_stderr_closed_releases_the_leftover_claim() {
+    let ended = |tag: &str| {
+        let world = World::new(tag);
+        let session = world.ended_with_a_leftover_claim();
+        std::fs::write(world.state.join("launches/bad.launch.json"), "{").expect("record");
+        (world, session)
+    };
+    let (open_world, _) = ended("open-wait-skip");
+    let open = open_world.wait_t2().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("skipped launch record"), "{said}");
+    assert!(said.contains("released leftover claim"), "{said}");
+
+    let (world, session) = ended("closed-wait-skip");
+    let out = closed(world.wait_t2());
+    assert_eq!(out.status.code(), open.status.code());
+    let held = world.holds(&session);
+    assert!(held["programme"].is_null(), "{held}");
+}
+
+#[test]
+fn a_wait_with_no_exit_status_and_stderr_closed_releases_the_claim() {
+    let ended = |tag: &str| {
+        let world = World::new(tag);
+        let session = world.ended_with_a_leftover_claim();
+        // The detaching shell's file with no status in it: it ended without one.
+        std::fs::write(world.exit_file(&session), "").expect("exit file");
+        (world, session)
+    };
+    let (open_world, _) = ended("open-wait-noexit");
+    let open = open_world.wait_t2().output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("its report is unchecked"), "{said}");
+
+    let (world, session) = ended("closed-wait-noexit");
+    let out = closed(world.wait_t2());
+    assert_eq!(out.status.code(), open.status.code());
+    let held = world.holds(&session);
+    assert!(held["programme"].is_null(), "{held}");
+}
+
+#[test]
+fn a_refused_relaunch_with_stderr_closed_keeps_the_holders_claim() {
+    let refused = |tag: &str| {
+        let world = World::new(tag);
+        world.claim("t2", "sess-a");
+        let full = world.fill_the_host();
+        let mut command = world.on_t2("relaunch", "sess-a");
+        command.envs(full);
+        (world, command)
+    };
+    let (_open_world, mut command) = refused("open-relaunch");
+    let open = command.output().expect("greenlift runs");
+    let said = text(&open.stderr);
+    assert!(said.contains("host full"), "{said}");
+
+    let (world, command) = refused("closed-relaunch");
+    let out = closed(command);
+    assert_eq!(out.status.code(), open.status.code());
+    assert_eq!(world.holds("sess-a")["programme"]["ticket"], "t2");
+    assert!(!world.fake_ran());
 }
