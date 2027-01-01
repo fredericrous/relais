@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/busy-cable-a-second-signal-during-reap-s-launches-probe-can
 repos: [greenlift]
 adrs: []
@@ -59,8 +59,12 @@ fleet-orchestrator map, from ample-magnet's leftovers.
   the second-signal scenarios and Rules and lists the guard site;
   `feature_map.rs` gains that row; `reading()`'s doc names the probe.
 
+## Features
+`features/stop-a-running-command.md`: the two second-signal scenarios and
+their Rules change, and one Rule is added for the launches probe.
+
 ## Phases
-- [ ] Phase 1: guard the probe in `crates/greenlift/src/cli/programme/reap.rs`;
+- [x] Phase 1: guard the probe in `crates/greenlift/src/cli/programme/reap.rs`;
   doc of `reading()` in `crates/greenlift-core/src/procs.rs`; a pseudo-terminal
   test in `crates/greenlift/tests/programme_repos.rs` (harness
   `crates/greenlift/tests/pty/mod.rs`); `features/stop-a-running-command.md`;
@@ -80,9 +84,10 @@ fleet-orchestrator map, from ample-magnet's leftovers.
 |---|---|---|
 | the new test, 20 times, with the guard removed | fails every time (the `git` is left running) | macOS: 20 of 20 failed, "no end of the git after 5s" |
 | the new test, 20 times, with the guard | 20 pass | macOS: 20 of 20 passed; Linux not run |
-| `cargo test -p greenlift --test programme_repos` | pass | 39 passed |
-| `cargo test -p greenlift --test it feature_map` | pass | 3 passed |
-| `make lint-windows` | pass | passed; fmt and clippy on greenlift and greenlift-core too |
+| the whole `programme_repos` file, 5 times, load 17 to 37 | 5 pass | 5 of 5 passed |
+
+Tests and gates run on this tree (macOS): `programme_repos` 39 passed,
+`--test it feature_map` 3 passed, `make lint-windows`, fmt and clippy passed.
 
 ## Decision log
 - 2027-01-01: the guard is one line at the probe's call site, not a new
@@ -92,5 +97,10 @@ fleet-orchestrator map, from ample-magnet's leftovers.
   `pre-commit-cargo-test` (no check had failed). Its candidate was applied by
   hand and checked as above. The ticket is held by the driver's rule; what is
   left is the implementation review, the push gates, the PR and the merge.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; phase ticked, suite rows moved, Features section added; 98k, 77 s.
+- backend: approve-with-changes; full suite run 5 times under load; deliberate: `run_bounded` stays a leftover; 76k, 50 s.
+- lang:rust: approve; 52k, 22 s. unix: approve; 69k, 49 s.
 
 <!-- panel: repos=greenlift adds= reviewers=backend,lang:rust,tui,unix body-sha=6bd89629558d -->
