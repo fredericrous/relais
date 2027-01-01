@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/fleet-orchestrator/spicy-jar-the-board-fetch-can-still-be-sigkilled-past-its
 repos: [relais]
 adrs: []
@@ -41,7 +41,7 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    symlinks and says every lock it could not remove.
 2. `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`: a unit
    test for the wall: a fake `git` takes a ref lock and ignores SIGTERM; with a
-   1 s wall `fetch_board` times out and the lock is gone.
+   3 s wall `fetch_board` times out and the lock is gone.
 3. `crates/greenlift/tests/programme_stranded.rs`: two tests with a `git`
    wrapper in the stub `PATH` that, for `fetch`, takes the ref lock and ignores
    SIGTERM: (a) one SIGINT, git outlasts the grace; (b) two SIGINTs, the
@@ -56,6 +56,9 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
 
 ## Verification
 
+- The signal tests run the real `greenlift programme stranded` binary against a
+  stub `git` (the real fetch's lock is taken by the stub only); a real git
+  killed mid-fetch was reproduced in keen-silo's finding.
 - Results (2027-01-01): with the sweep stubbed out the three tests fail
   (lock left), the wall test included; with it all pass, the wall unit test too; `programme_stranded`
   25 tests and the stranded unit tests pass.
