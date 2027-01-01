@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/nutmeg-bison-note-bodies-escape-control-characters
 repos: [relais]
 adrs: []
@@ -47,7 +47,7 @@ Each line of a note passes through the existing `escaped` in `crates/greenlift/s
 
 ## Phases
 
-- [ ] Phase 1 — escape each note line in `headed_lines`, with a test on a note holding ESC, tab and BEL across `\n` and `\r` splits; the feature rule and a release note: `crates/greenlift/src/cli/programme/check.rs`, `features/work-programme-tickets.md`, `changes/note-bodies-escape-control-characters.md`
+- [x] Phase 1 — escape each note line in `headed_lines`, with a test on a note holding ESC, tab and BEL across `\n` and `\r` splits; the feature rule and a release note: `crates/greenlift/src/cli/programme/check.rs`, `features/work-programme-tickets.md`, `changes/note-bodies-escape-control-characters.md`
 
 ## Decision log
 
@@ -56,8 +56,17 @@ Each line of a note passes through the existing `escaped` in `crates/greenlift/s
 
 ## Verification
 
-- Phase 1: `headed_lines("reap a: ", ["p\u{1b}[2J\nq\tr\r\u{7}s"])` → exactly `reap a: p\u{1b}[2J`, `reap a: q\tr`, `reap a: \u{7}s` with the escapes spelled out, and the same for `listed_lines` under `greenlift: `; the test fails with the escape removed → pending
-- Phase 1: `cargo test -p greenlift` (unfiltered, so the integration tests in `crates/greenlift/tests/` run too), `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --check` → pass → pending
+- Phase 1: `headed_lines("reap a: ", ["p\u{1b}[2J\nq\tr\r\u{7}s"])` → exactly `reap a: p\u{1b}[2J`, `reap a: q\tr`, `reap a: \u{7}s` with the escapes spelled out, and the same for `listed_lines` under `greenlift: `; the test fails with the escape removed → 2027-01-01: `control_characters_of_a_note_line_are_escaped` passes; before the fix it failed on the raw `\u{1b}`, tab and BEL (exit 101)
+- Phase 1: `cargo test -p greenlift` (unfiltered, so the integration tests in `crates/greenlift/tests/` run too), `cargo clippy -p greenlift --all-targets -- -D warnings`, `cargo fmt --check` → pass → 2027-01-01: clippy and fmt exit 0. The full test run exited 101 with 6 failures, all interrupt tests: it was started with `nohup … &`, which ignores SIGINT. Each of the 6 passes when run alone in the foreground, and `an_interrupt_during_the_wait_for_the_starts_lock_exits_130` fails again with SIGINT ignored on purpose
+- Phase 1: `greenlift programme reap demo --dir <dir>`, the directory named `prog<ESC>[2Jx<TAB>y<LF>z` and no programme → each stderr line headed and escaped → 2027-01-01: `greenlift: reap demo: …/docs/prog\u{1b}[2Jx\ty`, then `greenlift: reap demo: z is not a programme directory: …`; 0 raw ESC, 0 raw tabs, exit 1
+- Scope: `greenlift programme reap --all --root <missing path holding ESC>` → the error that ends the command stays raw, outside `headed_lines` → 2027-01-01: raw ESC printed; the release note says so; the feature rule does not claim it
+
+## Implementation review
+
+- implementation-review: approve-with-changes ×3 (round 1, Delta, confirming Delta); plan results, command run and wording scope fixed (189k, 106 s).
+- `deliberate:` wording, after the Delta: the release note does not name the tick's `reap --all failed` line, which is also escaped.
+- backend, unix, tui: approve-with-changes, the release note was too broad; Delta approve (213k, 109 s).
+- lang:rust: approve (46k, 16 s).
 
 ## Full reviews (reference)
 
