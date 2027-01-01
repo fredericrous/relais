@@ -27,6 +27,7 @@ use serde_json::json;
 use super::say::{say, shown_path};
 use super::Effects;
 
+mod fetch;
 mod gates;
 
 pub(crate) use gates::*;
@@ -71,6 +72,13 @@ pub trait Runner {
         self.run(program, args, cwd, wall)
             .map_err(ReadFailure::Failed)
     }
+
+    /// [`Runner::read`] of `git <args>`, a `git fetch`: on the real
+    /// processes, a fetch stopped by SIGKILL has the ref locks it left
+    /// removed ([`fetch::fetch_process`]).
+    fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+        self.read("git", args, cwd, wall)
+    }
 }
 
 /// The real processes.
@@ -90,6 +98,10 @@ impl Runner for Real {
     ) -> Result<Out, ReadFailure> {
         read_process((program, args), cwd, wall)
     }
+
+    fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+        fetch::fetch_process(args, cwd, wall)
+    }
 }
 
 /// [`Real`], for probes alone: a deferred signal ends the one under way.
@@ -108,6 +120,10 @@ impl Runner for RealProbes {
         wall: Duration,
     ) -> Result<Out, ReadFailure> {
         read_process((program, args), cwd, wall)
+    }
+
+    fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+        fetch::fetch_process(args, cwd, wall)
     }
 }
 
@@ -572,7 +588,7 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             }
         }
     };
-    match runner.read("git", &["fetch", "origin"], request.repo_dir, FETCH_WALL) {
+    match runner.fetch(&["fetch", "origin"], request.repo_dir, FETCH_WALL) {
         Ok(out) if out.code == 0 => {}
         Err(ReadFailure::Interrupted) => {
             reaped.entries = kept_all(&mine, |_| Verdict::Deferred, "");
@@ -1147,6 +1163,55 @@ mod tests {
         );
         assert!(matches!(only(&reaped), Verdict::Kept(why) if why.starts_with("dirty")));
         assert!(path.exists());
+    }
+
+    /// [`Stub`], counting the `git fetch` that go through [`Runner::fetch`]
+    /// and those that reach `read` alone.
+    #[derive(Default)]
+    struct Routed {
+        stub: Stub,
+        fetched: std::cell::Cell<u32>,
+        read_fetches: std::cell::Cell<u32>,
+    }
+
+    impl Runner for Routed {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: Duration,
+        ) -> Result<Out, String> {
+            self.stub.run(program, args, cwd, wall)
+        }
+
+        fn read(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: Duration,
+        ) -> Result<Out, ReadFailure> {
+            if args.first() == Some(&"fetch") {
+                self.read_fetches.set(self.read_fetches.get() + 1);
+            }
+            self.stub.read(program, args, cwd, wall)
+        }
+
+        fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+            self.fetched.set(self.fetched.get() + 1);
+            self.read("git", args, cwd, wall)
+        }
+    }
+
+    #[test]
+    fn the_fetch_goes_through_the_lock_sweep() {
+        let fixture = world("routed");
+        fixture.worktree("t1");
+        let routed = Routed::default();
+        let _ = reap(&fixture.request(&ids(&["t1"]), Effects::Write), &routed);
+        assert_eq!(routed.fetched.get(), 1);
+        assert_eq!(routed.read_fetches.get(), 1, "only the fetch's own read");
     }
 
     #[test]

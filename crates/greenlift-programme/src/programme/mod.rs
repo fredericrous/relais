@@ -12,6 +12,7 @@ pub mod capacity;
 pub mod claim;
 pub mod disk_floor;
 pub mod drive;
+pub(crate) mod fetch_locks;
 pub mod frontier;
 pub mod gitgate;
 pub mod heartbeat;

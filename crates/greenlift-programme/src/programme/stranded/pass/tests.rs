@@ -295,6 +295,13 @@ impl Stub {
 }
 
 impl Runner for Stub {
+    fn fetch(&self, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, ReadFailure> {
+        self.calls
+            .borrow_mut()
+            .push(format!("fetch: git {}", args.join(" ")));
+        self.read("git", args, cwd, wall)
+    }
+
     fn read(
         &self,
         program: &str,
@@ -511,6 +518,24 @@ fn a_green_reviewed_pr_holding_the_base_is_shipped() {
         ["greengate ship 5 --wait 0 --json"]
     );
     assert_eq!(ledger.branches["x"].class, Class::Ready);
+}
+
+#[test]
+fn the_merge_step_fetches_its_base_through_the_lock_sweep() {
+    let world = World::new();
+    let head = world.pushed("x", "x.txt");
+    world.review(&head);
+    let stub = stub();
+    stub.prs.borrow_mut().push(pr(5, "x", &head));
+    let mut ledger = Repository::default();
+    let fetches = stub.calls_holding("git fetch origin").len();
+    let passed = pass(&world, &stub, &mut ledger, &["x"]);
+    assert_eq!(passed.row("x").outcome, Outcome::Done);
+    let fetched = stub.calls_holding("git fetch origin");
+    let routed = stub.calls_holding("fetch: git fetch origin");
+    assert!(!routed.is_empty(), "{fetched:?}");
+    // Every `git fetch` the pass made went through `Runner::fetch`.
+    assert_eq!(fetched.len() - fetches, 2 * routed.len(), "{fetched:?}");
 }
 
 #[test]

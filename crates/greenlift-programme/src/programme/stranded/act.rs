@@ -138,16 +138,26 @@ impl Actor<'_> {
     /// [`Self::git`] for a command that only reads origin, which a signal
     /// may end.
     fn git_read(&self, cwd: &Path, args: &[&str], wall: Duration) -> Result<String, Halt> {
-        let out = self
-            .runner
-            .read("git", args, cwd, wall)
-            .map_err(|failure| match failure {
-                ReadFailure::Interrupted => Halt::Interrupted,
-                ReadFailure::Failed(cause) => {
-                    let command = args.first().copied().unwrap_or("");
-                    Halt::Failed(plain(&format!("git {command}: {cause}")))
-                }
-            })?;
+        let read = self.runner.read("git", args, cwd, wall);
+        self.read_out(args, read)
+    }
+
+    /// [`Self::git_read`] of a `git fetch`, whose stopped run has the ref
+    /// locks it left removed ([`Runner::fetch`]).
+    fn git_fetch(&self, cwd: &Path, args: &[&str], wall: Duration) -> Result<String, Halt> {
+        let fetched = self.runner.fetch(args, cwd, wall);
+        self.read_out(args, fetched)
+    }
+
+    /// The trimmed stdout of a read of `git <args>` that has to exit 0.
+    fn read_out(&self, args: &[&str], read: Result<Out, ReadFailure>) -> Result<String, Halt> {
+        let out = read.map_err(|failure| match failure {
+            ReadFailure::Interrupted => Halt::Interrupted,
+            ReadFailure::Failed(cause) => {
+                let command = args.first().copied().unwrap_or("");
+                Halt::Failed(plain(&format!("git {command}: {cause}")))
+            }
+        })?;
         if out.code != 0 {
             return Err(Halt::Failed(exit_line("git", &out)));
         }
@@ -172,7 +182,7 @@ impl Actor<'_> {
 
     fn fetch_base(&self) -> Result<String, Halt> {
         let (base, default) = self.base();
-        self.git_read(self.repo_dir, &["fetch", "origin", &default], FETCH_WALL)?;
+        self.git_fetch(self.repo_dir, &["fetch", "origin", &default], FETCH_WALL)?;
         Ok(base)
     }
 

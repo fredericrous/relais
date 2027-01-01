@@ -616,8 +616,7 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
         }
     };
     if request.effects == Effects::Write {
-        match runner.read(
-            "git",
+        match runner.fetch(
             &["fetch", "--prune", "origin"],
             request.repo_dir,
             FETCH_WALL,
