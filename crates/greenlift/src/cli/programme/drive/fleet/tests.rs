@@ -721,7 +721,7 @@ fn a_lost_session_with_a_live_process_is_stopped_once_and_its_report_refused() {
     });
     assert_eq!(
         said(&fleet),
-        ["greenlift: report of s1 refused: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
+        ["greenlift: report of s1 refused: t1 is on homelab; this checkout holds no local branch for it, so nothing is left unpushed here"]
     );
 }
 
@@ -2642,7 +2642,7 @@ fn tickets_on_one_node_are_one_reason_and_a_bump_names_no_sibling() {
     assert_eq!(waits, ["bump waits t1: already on homelab"]);
 }
 
-const REFUSED_ON_HOMELAB: &str = "greenlift: report of s1 refused: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1";
+const REFUSED_ON_HOMELAB: &str = "greenlift: report of s1 refused: t1 is on homelab; this checkout holds no local branch for it, so nothing is left unpushed here";
 
 /// One pass that finds `s1` of `t1` ended: what it said, and its report's
 /// lines. It makes no event.
@@ -2690,6 +2690,49 @@ fn fenced(scene: &Scene) {
 }
 
 #[test]
+fn a_refused_report_names_the_local_branch_only_when_the_checkout_holds_it() {
+    let scene = Scene::new("refused-branch");
+    scene.launched("t1", "homelab", "peer");
+    let repo = scene.dir.join("alpha");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let git = |args: &[&str]| {
+        let out = greenlift_core::git::git_command(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let said_now = || {
+        let fleet = scene.fleet("mac", RunBy::Hand);
+        let greenlift = Calls {
+            launches: json!([{"ticket": "t1", "session": "s1", "state": "ended"}]).to_string(),
+            ..Calls::default()
+        };
+        scene.pass(&fleet, &greenlift, &["t1"], |pass| {
+            pass.disk.repo_dir = repo.clone();
+            pass.read_launches().expect("reads");
+        });
+        said(&fleet)
+    };
+    assert_eq!(said_now(), [REFUSED_ON_HOMELAB]);
+    std::fs::remove_dir_all(scene.dir.join("own")).expect("forget the said marker");
+    git(&["branch", "prog/p/t1"]);
+    assert_eq!(
+        said_now(),
+        ["greenlift: report of s1 refused: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
+    );
+}
+
+#[test]
 fn a_tick_says_a_refused_report_once() {
     let scene = Scene::new("refused-once");
     scene.launched("t1", "homelab", "peer");
@@ -2700,7 +2743,7 @@ fn a_tick_says_a_refused_report_once() {
     assert!(refused_said(&scene, RunBy::Hand).is_empty());
     assert_eq!(
         would_refuse_said(&scene),
-        ["greenlift: would refuse report of s1: t1 is on homelab; its commits stay unpushed on local branch prog/p/t1"]
+        ["greenlift: would refuse report of s1: t1 is on homelab; this checkout holds no local branch for it, so nothing is left unpushed here"]
     );
 }
 

@@ -1040,6 +1040,20 @@ impl Pass<'_> {
         }
     }
 
+    /// Whether the map repository's checkout holds the local branch `branch`.
+    /// A checkout that cannot be read holds none.
+    fn holds_local_branch(&self, branch: &str) -> bool {
+        greenlift_core::git::git_command(&self.disk.repo_dir)
+            .args([
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("refs/heads/{branch}"),
+            ])
+            .output()
+            .is_ok_and(|out| out.status.success())
+    }
+
     /// Says a refused report: no event is made of it and its branch is not
     /// pushed. The tick and a hand drive each say it once per session, and
     /// once more when another node is first named ([`Pass::said_markers`]);
@@ -1069,10 +1083,17 @@ impl Pass<'_> {
             "report of"
         };
         let end = if self.dry_run { "" } else { " refused" };
-        self.fleet.say_drive(&format!(
-            "{verb} {session}{end}: {id} is on {on}; its commits stay unpushed \
-             on local branch prog/{slug}/{id}"
-        ));
+        // The branch is named only when this checkout holds it; a line that
+        // cannot read the checkout claims nothing is left on it.
+        let branch = format!("prog/{slug}/{id}");
+        let left = if self.holds_local_branch(&branch) {
+            format!("its commits stay unpushed on local branch {branch}")
+        } else {
+            "this checkout holds no local branch for it, so nothing is left unpushed here"
+                .to_string()
+        };
+        self.fleet
+            .say_drive(&format!("{verb} {session}{end}: {id} is on {on}; {left}"));
         if let Some(error) = unread {
             self.warn(format!("could not read {}: {error}", marker.display()));
             return;
