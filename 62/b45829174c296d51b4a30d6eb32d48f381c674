@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 62a8099e8dd9edbe61d5f3dfe879cd1d84cce24c
+tree 62b45829174c296d51b4a30d6eb32d48f381c674
+canon e8c4941eee769ed3f59aa007e0ce06b8cc5cc148
+patch c063df1a0ad5685854b1109ae37985ec31e715a9
+plan docs/plans/2027-01-01-second-signal-guards-launches-probe.md 88106feafebd3c0fcfec7c5be6968df95af6482d9e7489d153c44e21e9ed5edc
+review reviewed efd1ff4a683dc467957d4e6aee3e810e8eac4c49138830b953cc6eac372f4327
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAcL9geHENCqUVyv4foie9fLApG+S8Uih5npT41wuL7h
+sgNCXeqW7F9zcsghGg5RRMjiEII/xGwbA2J5kkBg6EBg==
+-----END SSH SIGNATURE-----
