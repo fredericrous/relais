@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/shy-walrus-tick-path-and-stranded-spawn-eprintln-calls-pani
 repos: [relais]
 adrs: []
@@ -155,25 +155,16 @@ every line is unchanged, byte for byte.
   `programme_stranded` 23 tests pass. After the rebase and the review fixes:
   clippy, the 7 closed-stderr tests, the notes test and the 411 unit tests of
   orchestrator, watch, notify and drive pass.
+- After the rebase onto 1063f7f3cc (relaunch): clippy for both crates, all
+  targets, passes; `programme_drive` 141, `programme_repos` 37 and
+  `programme_watch` 39 tests pass. `plugin-test` is left to CI: the branch
+  changes no file that gate reads.
 
 ## Implementation review
 
 - implementation-review (opus): approve-with-changes, then its delta the same; test helper, feature map and clippy trial fixed, plan corrected here (152k + 61k).
 - backend (sonnet): approve-with-changes twice; `deliberate:` a once-only line lost to a closed stderr counts as said, left to a follow-up ticket (112k + 55k).
 - lang:rust (sonnet): approve-with-changes, both fixed, delta approve (108k + 27k). unix (sonnet): approve (98k, 103 s).
-
-## Handoff
-
-2027-01-01, held with Phase 1 implemented and reviewed:
-
-- Held because relais run `run-663fb76bfa7b2-178ef` ended `budget_exhausted`
-  (wall clock, in its `plugin-test` gate), and a run that does not end accepted
-  holds the ticket. Its candidate was applied by hand, then changed by the
-  rebase and the review.
-- Not done: no verdict from `plugin-test`, no Resolution, no pull request.
-- Next: write the ticket's Resolution with `status = "closed"` and the leftover
-  named under Implementation review, set `status: done` here, run the delta the
-  ticket edit makes due, land, open the pull request and merge on green.
 
 ## Full reviews (reference)
 
