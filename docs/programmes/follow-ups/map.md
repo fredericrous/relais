@@ -577,6 +577,8 @@ continued on the existing `prog/` branches.
 
 2027-01-01: folded stark-trout (PR #1898, merged as 45d38b8466; the ticket on origin/main reads closed). The Intel red was the test, not #1841: `a_pending_key_with_no_process_is_retried_once` read a slow `pgrep` as a live process; the test now stubs `pgrep` for its one session id, and `test (macos-15-intel)` is green on main's run 53123741045. The leftover to close or fold glib-mango is folded into glib-mango (open), reused rather than refiled: its note names #1898 as the likely fix. The worktree removal is left to the drive. Nothing in Not yet specified or Out of scope changed.
 
+2027-01-01: folded long-flame (PR #1897, merged as 2330790aff; the ticket on origin/main reads closed). `test (macos-15-intel)` was already repaired by #1794, so no code changed. Filed violet-bluff (`a_second_ctrl_c_ends_the_wait_for_a_killed_read_s_output` failed on the macOS Intel job at 89a07c990 and passed at ecf282c161, `afk`). The two other Intel reds named in the answer, `a_pending_key_with_no_process_is_retried_once` and `a_probe_answers_on_a_listener_and_fails_on_a_closed_port`, are glib-mango and merry-seal (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
