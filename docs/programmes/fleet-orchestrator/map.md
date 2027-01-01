@@ -97,6 +97,8 @@ actor.
 
 2027-01-01: folded still-chalk (greenlift PR #1869, merged as 7758d28059; the ticket on origin/main reads closed). A logout during the stop, drain or freeze phase of `scripts/greenlift-cutover.py` no longer ends the job `failed`. If the job got the signal too, it keeps its plist and phase, and the next login resumes the drain on the same deadline. If only the command was killed, the same process waits one poll and drains again, until the 12 h wall or `cancel`. The scratch harness has a `logout` case. No real logout was run. Filed from its leftovers, afk: [gamy-reef](gamy-reef-a-command-that-traps-the-logout-signal-still-end.md), for a command that traps the signal and exits non-zero before the job gets its own, which still ends `failed`. Past the Destination, filed in follow-ups: [woven-walnut](../follow-ups/woven-walnut-the-plugin-test-stamp-can-use-a-relais-run-s-who.md), because the `plugin-test` stamp took 3686 s and used up the relais run's budget. Two open follow-ups are reused, not refiled. The `greensummit/main-tests` check on 7758d28059 goes to [cuddly-frog](../follow-ups/cuddly-frog-confirm-greensummit-main-tests-on-greenlift-main.md), still running at the fold. The missing feature file for the cutover scripts goes to [grand-lute](../follow-ups/grand-lute-no-feature-file-covers-the-cutover-scripts.md). Nothing in Not yet specified or Out of scope changed. Its worktree `relais-wt-still-chalk` is the drive's reap, not a fold step.
 
+2027-01-01: folded lavish-cactus (greenlift PR #1909, merged as 7e97ecdfac; the ticket on origin/main reads closed). One `programme drive --dry-run` against the deployed `relais-primary` (`main-9d92332`), from a private build of main at 2ab2552e23 on one probe node, printed `would launch t1 (salvage)` and the `salvage t1` line, never `held on the primary`, for a ticket whose ended session still held it; the lease, fleet row and beat were byte-identical afterwards, and the real pass then claimed and launched t1. The probe rows are pruned; no `--steal`. Its leftovers: none; the two harness problems it names (a pre-seeded branch, a second stand-in's worktree) were in the probe, not greenlift. The lavish-cactus entry under Not yet specified now reads closed; nothing moved to Out of scope.
+
 ## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     landed; on 2026-12-17 the session path was charted as t55 to t58 (see
@@ -435,7 +437,10 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   [mighty-elder](mighty-elder-a-drive-dry-run-says-held-on-the-primary-for-a-t.md)
   (closed, greenlift PR #1875; a dry run reads an ended session's hold as given
   back, as the real pass does; its leftovers:
-  [lavish-cactus](lavish-cactus-a-dry-run-on-the-deployed-primary-says-would-lau.md) and
+  [lavish-cactus](lavish-cactus-a-dry-run-on-the-deployed-primary-says-would-lau.md)
+  (closed, greenlift PR #1909; on the deployed primary the dry run says
+  `would launch` and `salvage`, writes nothing, and the real pass starts the
+  ticket) and
   [tender-beam](tender-beam-the-dry-run-salvage-test-asserts-the-claim-of-t1.md)) and
   [dapper-bell](dapper-bell-a-takeover-with-no-pushed-branch-whose-session-d.md)
   (closed, greenlift PR #1859; with no pushed branch the next pass releases the
