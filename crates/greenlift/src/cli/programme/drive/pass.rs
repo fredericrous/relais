@@ -1,6 +1,7 @@
 //! The pass's shared helpers and the `pass` entry.
 
 use super::super::drift;
+use super::super::holders::escaped;
 use super::{alive, run_seen, Ran};
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::drive::{self, Decision, Entry, PastRun, Store};
@@ -22,9 +23,10 @@ pub(super) fn command(parts: &[&str], tail: &[&str]) -> Vec<String> {
 /// stderr or a path does. Blank lines are dropped, and a bare carriage return
 /// ends a line, or a terminal would write over the head.
 fn under(head: &str, text: &str) -> Vec<String> {
+    let head = escaped(head);
     text.split(['\n', '\r'])
         .filter(|line| !line.trim().is_empty())
-        .map(|line| format!("{head}{line}"))
+        .map(|line| format!("{head}{}", escaped(line)))
         .collect()
 }
 
@@ -70,7 +72,7 @@ pub(in crate::cli::programme) fn tell_warning(text: &str) {
 
 /// The stderr lines of a text built elsewhere: one that opens with the drive's
 /// head, or its warning head, carries it on every line, once, also where later
-/// lines already had it; any other is kept as it is.
+/// lines already had it; any other is one line, its control characters escaped.
 fn headed_lines(text: &str) -> Vec<String> {
     for head in ["greenlift: warning: ", "greenlift: "] {
         if text.starts_with(head) {
@@ -81,7 +83,7 @@ fn headed_lines(text: &str) -> Vec<String> {
             return under(head, &bare.join("\n"));
         }
     }
-    vec![text.to_string()]
+    vec![escaped(text)]
 }
 
 /// Prints a text built elsewhere, see `headed_lines`.
@@ -382,6 +384,33 @@ pub(super) fn read_parked(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn control_characters_of_a_body_are_escaped_in_every_line() {
+        let body = "p\u{1b}[2J\nq\tr\rs";
+        let shown = [r"p\u{1b}[2J", r"q\tr", "s"];
+        for (head, lines) in [
+            ("greenlift: ", super::drive_lines(body)),
+            ("greenlift: warning: ", super::drive_warning_lines(body)),
+            ("greenlift: m: ", super::map_lines("m", body)),
+            (
+                "greenlift: m: warning: ",
+                super::map_warning_lines("m", body),
+            ),
+            (
+                "greenlift: ",
+                super::headed_lines(&format!("greenlift: {body}")),
+            ),
+        ] {
+            assert_eq!(lines, shown.map(|l| format!("{head}{l}")), "{head}");
+        }
+        assert_eq!(super::headed_lines("a\u{1b}b\tc"), [r"a\u{1b}b\tc"]);
+        assert_eq!(super::headed_lines("a\nb"), [r"a\nb"]);
+        assert_eq!(
+            super::map_lines("a\u{1b}b", "x"),
+            [r"greenlift: a\u{1b}b: x"]
+        );
+    }
+
     #[test]
     fn a_line_that_already_has_the_head_does_not_get_it_twice() {
         assert_eq!(
