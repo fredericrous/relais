@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit e51e46c60ec0f3c18ddefe551dec05024a496f7d
+tree b6eb0247360f1b3020db789529c9e16bf154ae5f
+canon b72e4868f0d082ca261486f2ca89df94abbe12ab
+patch d96120a92431fa8cef40c80ea1c4a515b156c0bd
+plan docs/plans/2027-01-01-host-place-lines-keep-head.md f64a941ef537d83e23405083956d448ece1c41866fa6cf852673c32ccdc6a4c6
+review reviewed 54b658ace7f0b89c36d1c6dc686fe5dbf5d60159be4bb50a8cb0bf3907d57993
+code-review lang:rust carried 2ff332de8b42b3166160e8a0d2e685ddec7cd31f33e4104a7edd673302737f5f
+code-review unix carried 2ff332de8b42b3166160e8a0d2e685ddec7cd31f33e4104a7edd673302737f5f
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAfduijMW7u3gFMthCuy+16CctDt9JnXZB8Yb+1DCszL
+GMCeBpswSLSmBgKXpJ4raDjsUYdW8El1RMGlaitnXhAA==
+-----END SSH SIGNATURE-----
