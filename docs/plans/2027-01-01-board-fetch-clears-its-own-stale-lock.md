@@ -34,7 +34,7 @@ board fetch ends without git's own cleanup (grace out | 2nd signal | wall)
    dead then, so the locks are not a running git's. A lock a concurrent git in
    the same checkout took after the start could be removed too (a risk the
    review named: that git's rename could publish an unfinished file). The
-   sweep also runs for a git that exited cleanly with a signal pending; it
+   sweep also runs for a git that exited non-zero with a signal pending; it
    removes nothing of git's own then. It starts 2 s before the fetch (file
    times trail the clock), resolves the git directory first, holds a second
    signal during the removal, also clears `packed-refs.new`, does not follow
