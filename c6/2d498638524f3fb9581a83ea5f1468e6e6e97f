@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 643f794d2ea12c263b9ed8e268e5d4704017973a
+tree c62d498638524f3fb9581a83ea5f1468e6e6e97f
+canon 4a0f58a61bcccce18379b45ac7e4e0929ba9e442
+patch 2b295c38b5462f97f61ab184ef7d7cd2c30c4662
+plan docs/plans/2026-12-31-dry-run-salvaged-hold.md 688e59c8650f327c5e6361d5277933c5defa5937137d1c60196f23a50c1973ba
+review reviewed 7737fd75756f56eb4f64aa30ed1f25c633f11eab4dc4a9f391c3278b0cae9693
+code-review backend reviewed 7737fd75756f56eb4f64aa30ed1f25c633f11eab4dc4a9f391c3278b0cae9693
+code-review lang:rust reviewed 7737fd75756f56eb4f64aa30ed1f25c633f11eab4dc4a9f391c3278b0cae9693
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA3NZABmNhtJNcBxnd/2U49nui6HHIfQrpoA6s6KHLhp
+Iel/Vn0rqQzIvf8g9HzlTqyevu33v+GwA1vx4FnP6RDg==
+-----END SSH SIGNATURE-----
