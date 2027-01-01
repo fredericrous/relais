@@ -195,9 +195,13 @@ fn running(slug: &str, dir: &Path) -> Result<Launches, ProbeFailure> {
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
     let signal = interrupt::flag();
-    let ended =
+    let ended = {
+        // A second signal must not end this process before the probe's
+        // session is killed.
+        let _reading = interrupt::reading();
         greenlift_core::procs::run_session_with_timeout(command, LAUNCHES_WALL, Some(signal))
-            .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
+    }
+    .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
     read_launches(
         slug,
         ended.ended,

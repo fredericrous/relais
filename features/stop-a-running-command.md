@@ -10,6 +10,7 @@ code:
   - crates/greenlift-core/src/procs.rs:fn second_asked(
   - crates/greenlift-core/src/procs.rs:fn stop_deferring(
   - crates/greenlift/src/cli/programme/launch/signals.rs:interrupt::reading()
+  - crates/greenlift/src/cli/programme/reap.rs:interrupt::reading()
   - crates/greenlift-programme/src/programme/load/git.rs:interrupt::reading()
   - crates/greenlift-programme/src/programme/load/fetch.rs:interrupt::reading()
   - crates/greenlift-programme/src/programme/reap.rs:run_interruptible(
@@ -28,12 +29,12 @@ code:
 
 ### second-stop-signal-during-a-git-read
 
-**Trigger.** The same signal comes again while a cancelled guarded read, a git call of the programme load, or a guarded run of `reclaim` or `repos clone` (`quiet_git`, `git_fed`, every run of the probe runner) has not ended yet.
-**Outcome.** It is killed at once (the process group of a read or of a guarded run, the load's fetch's `git` alone), and the command lives on to stop.
+**Trigger.** The same signal comes again while a cancelled guarded read, a git call of the programme load, or a guarded run of `reclaim` or `repos clone` (`quiet_git`, `git_fed`, every run of the probe runner), or `reap`'s `programme launches` probe, has not ended yet.
+**Outcome.** It is killed at once (the process group of a read or of a guarded run, the load's fetch's `git` alone), and the command lives on to stop. The launches probe's session is killed as after one signal, its 500 ms grace not cut short.
 
 ### second-stop-signal-with-no-git-read
 
-**Trigger.** The same signal comes again while no guarded read, load git call or guarded run (`quiet_git`, `git_fed`, a probe runner's run) is supervised and no launch is under way.
+**Trigger.** The same signal comes again while no guarded read, load git call or guarded run (`quiet_git`, `git_fed`, a probe runner's run) or launches probe of `reap` is supervised and no launch is under way.
 **Outcome.** The process ends by that signal.
 
 ## Rules
@@ -48,8 +49,9 @@ code:
 - A second signal of the same kind during a guarded read kills the read's group without waiting out the 1 s.
 - A second signal of the same kind during a `git` call of the programme load does not end the process before that `git` is killed; the fetch's 2 s are cut short.
 - A second signal of the same kind during a guarded run does not end the process before that child's process group is killed.
+- A second signal of the same kind during `reap`'s `programme launches` probe (the drive tick's reap runs the same probe) does not end the process before the probe's session is killed; the 500 ms grace is not cut short.
 - After greenlift killed a child of its shared runner (a cancel or the wall), a second signal of the same kind ends each wait for its stdout, stderr and stdin within 50 ms, about 150 ms in all, and an output cut that way reads as partial. Without one, each wait lasts at most 5 s. A child that ended by itself keeps the 5 s.
-- A second signal of the same kind with no guarded read, load `git` call or guarded run supervised and no launch under way ends the process by that signal, even while another child runs.
+- A second signal of the same kind with no guarded read, load `git` call, guarded run or launches probe of `reap` supervised and no launch under way ends the process by that signal, even while another child runs.
 - From a launch's record to its session's start, a repeated signal does not end the process, guarded read or not.
 - One SIGINT and one SIGTERM are two first signals, not a repeat.
 - A signal the process inherited as ignored stays ignored.
