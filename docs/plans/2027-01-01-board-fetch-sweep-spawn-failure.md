@@ -32,7 +32,7 @@ The sweep removes only what a fetch of ours could have locked.
 A `--dry-run` pass, whose fetch is `--no-prune`, no longer removes `packed-refs.lock` or `packed-refs.new`.
 
 ## Non-goals
-- The sweep's walls, clock slack and messages are unchanged (the dry run's `next:` command after a failed fetch gains `--no-prune`).
+- The sweep's walls, clock slack and messages are unchanged (the `next:` command after a failed fetch gains the fetch's own flags).
 - The `refs/remotes/origin` and `refs/tags` sweep of a stopped fetch is unchanged.
 
 ## Code review
@@ -41,12 +41,12 @@ A `--dry-run` pass, whose fetch is `--no-prune`, no longer removes `packed-refs.
 ## Behaviour
 - `ReadFailure` (greenlift-programme `reap.rs`) gains `Unstarted(String)`: the process could not be spawned (`RunError::Spawn`). Every other failure stays `Failed`. The other callers treat `Unstarted` exactly as `Failed`.
 - `stranded/repository.rs` maps it to `CommandEnd::Unstarted`, which prints as `NotRun` does (`git: spawn: …`) and does not count as a stopped fetch: no sweep, no "clearing" line. `CommandEnd::without_exit` is renamed `stopped_after_spawn`, with its doc, since `Unstarted` has no exit status either and answers false.
-- `clear_fetch_locks` takes the pass's `Effects`: under `DryRun` it looks at neither packed-refs file.
+- `clear_fetch_locks` takes the pass's `Effects`: under `DryRun` it looks at neither packed-refs file; `reftable` and `shallow.lock` (added on main by #1930) are swept under both.
 - The dry-run fetch also passes `--no-auto-maintenance`: otherwise its auto gc could run `pack-refs`, which locks `packed-refs`. The arguments come from one function of `Effects`.
-- `read_again` follows the pass's `Effects`: under `DryRun` the `next:` line of a failed fetch ends `fetch origin --no-prune`.
+- `read_again` follows the pass's `Effects`: the `next:` line of a failed fetch ends `fetch origin --no-prune --no-auto-maintenance` under `DryRun` and `fetch origin --prune` under `Write`, from the same function as the fetch.
 
 ## Phases
-- [ ] Phase 1 — tell a spawn failure apart and skip the packed-refs files on a dry run, with tests: `crates/greenlift-programme/src/programme/reap.rs`, `crates/greenlift-programme/src/programme/reap/push.rs`, `crates/greenlift-programme/src/programme/reap/lossless.rs`, `crates/greenlift-programme/src/programme/stranded/turn.rs`, `crates/greenlift-programme/src/programme/stranded/forge.rs`, `crates/greenlift-programme/src/programme/stranded/act.rs`, `crates/greenlift/src/cli/programme/stranded/repository.rs`, `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`, `features/stop-a-running-command.md`, `changes/stranded-sweep-spawn-failure.md`
+- [x] Phase 1 — tell a spawn failure apart and skip the packed-refs files on a dry run, with tests: `crates/greenlift-programme/src/programme/reap.rs`, `crates/greenlift-programme/src/programme/reap/push.rs`, `crates/greenlift-programme/src/programme/reap/lossless.rs`, `crates/greenlift-programme/src/programme/stranded/turn.rs`, `crates/greenlift-programme/src/programme/stranded/forge.rs`, `crates/greenlift-programme/src/programme/stranded/act.rs`, `crates/greenlift/src/cli/programme/stranded/repository.rs`, `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`, `features/stop-a-running-command.md`, `changes/stranded-sweep-spawn-failure.md`
 
 ## Verification
 - Unit test: `fetch_board` under `Effects::Write` on a real repository with a fresh ref lock, its command a path that does not exist: error is `CommandEnd::Unstarted`, the lock and a fresh `packed-refs.lock` stay. On today's code both are removed.
@@ -55,10 +55,20 @@ A `--dry-run` pass, whose fetch is `--no-prune`, no longer removes `packed-refs.
 - Unit test of the fetch arguments: `DryRun` has `--no-prune` and `--no-auto-maintenance`; `Write` has `--prune`.
 - `cargo test` for both touched modules and `programme_stranded`, and `cargo clippy --all-targets -- -D warnings` for both crates; the workspace suite is the push gate's and CI's.
 
+Observed on the branch rebased onto 5cdd53ecd1:
+- unspawnable git under `Write`: error `Unstarted`, the ref, packed-refs and shallow locks stay. With `Unstarted` counted as a stopped fetch the test fails.
+- stopped fetch: under `DryRun` both packed-refs files stay, under `Write` both go; the ref lock goes. With `packed-refs.lock` swept under `DryRun` the test fails.
+- fetch arguments and `next:` lines under both effects: as stated in Behaviour.
+- `cargo test -p greenlift-programme -- reap stranded` and `cargo test -p greenlift stranded` (`programme_stranded` included): pass. `cargo clippy --all-targets -- -D warnings` on both crates: clean.
+
+## Features
+- `stop-a-running-command`: the board fetch's Rule says a fetch that could not be spawned removes no lock, and that a `--dry-run` sweep leaves the packed-refs files.
+
+## Decision log
+- 2027-01-02: rebased over #1930 and the reap's own fetch sweep, which landed meanwhile; `reap/fetch.rs` maps its spawn failure to `Unstarted` through the same `From<RunError>`. decided-by: agent (ADR-0080).
+
 ## Implementation review
-- implementation-review: approve-with-changes on `ce7a2c851` plus the handoff. Open: record observed results and tick Phase 1; correct the two `next:` lines of this plan (dry run adds both flags, a write pass prints `--prune`); add `## Features`.
-- backend, unix: approve. lang:rust: approve-with-changes, 2 low, open: `stopped_after_spawn` doc sentence on `Interrupted`; the fetch `next:` test should iterate `NotRun` and `Unstarted`.
-- The ticket is held (`run-664095630fe7f-dcf8`, `budget_exhausted`): these are for the relaunch.
+- Before the rebase, on `ce7a2c851` (held run `run-664095630fe7f-dcf8`): implementation-review and lang:rust approve-with-changes, backend and unix approve; every finding is fixed above.
 
 ## Full reviews (reference)
 - backend: round 1 approve-with-changes (3 findings, applied), round 2 approve. 57k + 40k tokens, 57s + 41s.
