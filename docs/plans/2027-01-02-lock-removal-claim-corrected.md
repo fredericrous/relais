@@ -56,7 +56,7 @@ edited in place; no paragraph is rewritten.
 
 ## Phases
 
-- [ ] Phase 1 — correct the sentences in
+- [x] Phase 1 — correct the sentences in
   `crates/greenlift/src/cli/programme/stranded/repository.rs` (`output`, `fetch_board`),
   `crates/greenlift-core/src/procs.rs`, `crates/greenlift-core/src/procs/session_kill.rs`,
   `crates/greenlift-programme/src/programme/fetch_locks.rs`,
@@ -84,7 +84,7 @@ edited in place; no paragraph is rewritten.
 - `.rs` diff: 0 non-comment lines. `cargo fmt --check` and `relais programme check` exit 0.
 - `cargo doc` (three packages) exit 0, with private-link and unresolved-link warnings in `greenlift`, `-core` and `-programme`.
 - `curly-yarn` was not on `origin/main` at the check (2027-01-02); recount after it lands.
-- Held: relais `run-6640ce1a8d17d-5e2a` ended `budget_exhausted` in `pre-commit-cargo-test`, so the full test gate has no result.
+- relais `run-6640ce1a8d17d-5e2a` ended `budget_exhausted` in `pre-commit-cargo-test`. Relaunched session: rebased on `9b8af46275`, count, `.rs` diff, `cargo fmt --check` and `relais programme check` repeated with the same results; no successor run. Project mode `rnd` runs no test gate before the push.
 
 ## Implementation review
 

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,17 +22,15 @@ Each of the three places says what git removes on SIGTERM and SIGINT, and names 
 
 ## Resolution
 
+gist: every corrected sentence now names the ref-write window where a 0-byte lock can stay after SIGTERM or SIGINT
 
-## Handoff
+The sentences that say git removes its lock files on SIGTERM or SIGINT now add that either signal
+during the ref writes can leave a 0-byte lock: the doc comments in `stranded/repository.rs`,
+`procs.rs`, `procs/session_kill.rs`, `fetch_locks.rs`, `reap/fetch.rs` and `load/fetch.rs`,
+`docs/SPEC.md`, `features/stop-a-running-command.md` and two changelog fragments. No code changed.
+The one other hit of "remove the ref locks", `changes/reap-fetch-clears-stale-lock.md`, is about
+greenlift removing them and was left. `curly-yarn` had not landed. The dated records in `map.md`
+(the keen-silo fold line) and in keen-silo's Resolution still state the claim without the exception.
 
-2027-01-02, held. The doc edits of the plan `docs/plans/2027-01-02-lock-removal-claim-corrected.md`
-are committed on this branch and meet its phrase counts; `cargo fmt --check` and `relais programme
-check` exit 0. relais run `run-6640ce1a8d17d-5e2a` ended `budget_exhausted`: the check
-`pre-commit-cargo-test` used the whole work budget on a loaded host, so the candidate is not
-verified by relais. Next: verify it (`kind: verify`, `candidate {run: run-6640ce1a8d17d-5e2a}`),
-then close this ticket and land the branch. If `curly-yarn` landed first, reread the sentences
-against its sweep.
-
-leftovers:
-- the same unqualified claim stays in `map.md` (the keen-silo fold line) and in keen-silo's
-  Resolution: dated records of one experiment, which this ticket does not edit.
+relais run `run-6640ce1a8d17d-5e2a`, which wrote the edits, ended `budget_exhausted` in
+`pre-commit-cargo-test`; they were checked by hand instead, with no successor run.
