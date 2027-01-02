@@ -115,7 +115,7 @@ fn fetch_with(fetch: &Fetch<'_>) -> Result<Out, ReadFailure> {
         }
         After::Sweep => sweep(&git_dir, since, pending, reading, &line),
     }
-    let end = end.map_err(|error| ReadFailure::Failed(error.to_string()))?;
+    let end = end?;
     let code = read_code(end.ended, pending)?;
     Ok(Out {
         code,

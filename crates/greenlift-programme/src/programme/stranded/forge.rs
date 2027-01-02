@@ -492,7 +492,9 @@ fn read(
         .read(program, args, dir, wall)
         .map_err(|failure| match failure {
             ReadFailure::Interrupted => ForgeError::Interrupted,
-            ReadFailure::Failed(detail) => ForgeError::Run { operation, detail },
+            ReadFailure::Failed(detail) | ReadFailure::Unstarted(detail) => {
+                ForgeError::Run { operation, detail }
+            }
         })
 }
 

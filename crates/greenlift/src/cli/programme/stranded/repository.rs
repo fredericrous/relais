@@ -64,7 +64,9 @@ struct CommandError {
 
 #[derive(Debug)]
 enum CommandEnd {
-    /// The spawn or timeout text.
+    /// The process could not be spawned: the spawn text.
+    Unstarted(String),
+    /// The wait or timeout text.
     NotRun(String),
     /// A deferred signal ended it, or kept it from starting.
     Interrupted,
@@ -78,6 +80,7 @@ impl From<ReadFailure> for CommandEnd {
     fn from(failure: ReadFailure) -> Self {
         match failure {
             ReadFailure::Interrupted => Self::Interrupted,
+            ReadFailure::Unstarted(cause) => Self::Unstarted(cause),
             ReadFailure::Failed(cause) => Self::NotRun(cause),
         }
     }
@@ -94,11 +97,12 @@ impl CommandError {
 }
 
 impl CommandEnd {
-    /// Ended without the command's own exit status.
-    fn without_exit(&self) -> bool {
+    /// Ended without the command's own exit status once its process may have
+    /// run. [`Self::Unstarted`] has no status either, but left nothing behind.
+    fn stopped_after_spawn(&self) -> bool {
         match self {
             Self::NotRun(_) | Self::Interrupted => true,
-            Self::Exit { .. } => false,
+            Self::Unstarted(_) | Self::Exit { .. } => false,
         }
     }
 }
@@ -107,7 +111,9 @@ impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let program = self.program;
         match &self.end {
-            CommandEnd::NotRun(cause) => write!(f, "{program}: {cause}"),
+            CommandEnd::Unstarted(cause) | CommandEnd::NotRun(cause) => {
+                write!(f, "{program}: {cause}")
+            }
             CommandEnd::Interrupted => write!(f, "{program}: interrupted"),
             CommandEnd::Exit { code, last } => {
                 write!(f, "{program} {} exit {code}: {last}", self.argument)
@@ -184,12 +190,23 @@ const CLOCK_SLACK: Duration = Duration::from_secs(2);
 /// short one that blocks.
 const SWEEP_WALL: Duration = Duration::from_secs(5);
 
+/// The board fetch's arguments. A dry run changes no ref but what a fetch adds:
+/// it prunes none, whatever `fetch.prune` says, and starts no auto
+/// maintenance, whose `pack-refs` would lock `packed-refs`.
+fn fetch_args(effects: Effects) -> &'static [&'static str] {
+    match effects {
+        Effects::Write => &["fetch", "origin", "--prune"],
+        Effects::DryRun => &["fetch", "origin", "--no-prune", "--no-auto-maintenance"],
+    }
+}
+
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
 /// its wall, a death by a signal; a git that exited non-zero on its own with
 /// a signal pending reads the same), git may not have removed its locks: SIGKILL
 /// gives it no chance, and the group is dead by now. The locks modified
 /// since the fetch started (a concurrent git's in the same checkout included)
-/// are removed, so the next fetch does not trip on them.
+/// are removed, so the next fetch does not trip on them. A command that could
+/// not be spawned locked nothing: nothing is swept.
 fn fetch_board(
     context: &Context,
     selected: &Selected,
@@ -211,7 +228,7 @@ fn fetch_board(
     // walls (a filesystem call that blocks is not cut short).
     let reading = interrupt::reading();
     let fetched = output(selected, command, wall);
-    if !matches!(&fetched, Err(error) if error.end.without_exit()) {
+    if !matches!(&fetched, Err(error) if error.end.stopped_after_spawn()) {
         return fetched.map(|_| ());
     }
     let name = &selected.name;
@@ -256,7 +273,7 @@ fn fetch_board(
             move || crate::cli::ctx::say(announce)
         });
     signal_in_sweep_for_test();
-    let (removed, failures) = clear_fetch_locks(&git_dir, since);
+    let (removed, failures) = clear_fetch_locks(&git_dir, since, context.effects);
     drop(reading);
     match spawned {
         Ok(handle) => drop(handle.join()), // a panic there: the panic hook already reported it
@@ -319,23 +336,27 @@ fn common_git_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
 }
 
 /// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin`,
-/// `refs/tags` and `reftable`, and `packed-refs.lock`, `shallow.lock` and
-/// `packed-refs.new`) that were modified since `since`: how many went, and why
-/// each that stays does.
+/// `refs/tags` and `reftable`, `shallow.lock`, and, when `effects` is `Write`,
+/// so the fetch pruned, `packed-refs.lock` and `packed-refs.new`) that were
+/// modified since `since`: how many went, and why each that stays does.
 fn clear_fetch_locks(
     git_dir: &std::path::Path,
     since: std::time::SystemTime,
+    effects: Effects,
 ) -> (usize, Vec<String>) {
     let mut pending = vec![
         git_dir.join("refs/remotes/origin"),
         git_dir.join("refs/tags"),
         git_dir.join("reftable"),
     ];
-    let mut files = vec![
-        git_dir.join("packed-refs.lock"),
-        git_dir.join("packed-refs.new"),
-        git_dir.join("shallow.lock"),
-    ];
+    let mut files = vec![git_dir.join("shallow.lock")];
+    match effects {
+        Effects::Write => files.extend([
+            git_dir.join("packed-refs.lock"),
+            git_dir.join("packed-refs.new"),
+        ]),
+        Effects::DryRun => {}
+    }
     let mut failures = Vec::new();
     let deadline = std::time::Instant::now() + SWEEP_WALL;
     let mut searched_out = false;
@@ -411,13 +432,8 @@ fn clear_fetch_locks(
 fn board(context: &Context, selected: &Selected) -> Result<Vec<BoardBranch>, ReadError<'static>> {
     let name = &selected.name;
     context.say(&format!("{name}: fetching origin"));
-    // A dry run changes no ref but what a fetch adds: it prunes none, whatever
-    // `fetch.prune` says.
-    let fetch: &[&str] = match context.effects {
-        Effects::Write => &["fetch", "origin", "--prune"],
-        Effects::DryRun => &["fetch", "origin", "--no-prune"],
-    };
-    fetch_board(context, selected, ("git", fetch), FETCH_WALL).map_err(ReadError::Fetch)?;
+    let fetch = ("git", fetch_args(context.effects));
+    fetch_board(context, selected, fetch, FETCH_WALL).map_err(ReadError::Fetch)?;
     context.say(&format!("{name}: reading the board"));
     run_board(&selected.dir, BOARD_WALL).map_err(ReadError::Board)
 }
@@ -686,7 +702,9 @@ fn store(
 fn read_again(context: &Context, selected: &Selected, error: &ReadError<'_>) -> String {
     let dir = shell_quote(&selected.dir.display().to_string());
     match error {
-        ReadError::Fetch(_) => format!("git -C {dir} fetch origin"),
+        ReadError::Fetch(_) => {
+            format!("git -C {dir} {}", fetch_args(context.effects).join(" "))
+        }
         ReadError::Forge(error) if error.operation().is_some_and(Operation::is_gh) => {
             format!("(cd {dir} && gh pr list --state all --limit 5)")
         }

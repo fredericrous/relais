@@ -96,7 +96,7 @@ impl<'a> Line<'a> {
                 .read("git", args, checkout.dir, PROBE_WALL)
                 .map_err(|failure| match failure {
                     ReadFailure::Interrupted => Miss::Interrupted,
-                    ReadFailure::Failed(why) => unread(why),
+                    ReadFailure::Failed(why) | ReadFailure::Unstarted(why) => unread(why),
                 })
         };
         let configured = git(&["config", "--type=path", "--get", SCRIPT_KEY])?;

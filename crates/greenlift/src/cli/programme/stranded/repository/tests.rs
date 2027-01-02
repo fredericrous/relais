@@ -49,6 +49,36 @@ fn ci_wait_is_the_next_of_a_failed_checks_read_only() {
     );
 }
 
+const DRY_RUN_AGAIN: &str = "git -C /repos/widget fetch origin --no-prune --no-auto-maintenance";
+
+#[test]
+fn the_next_of_a_failed_fetch_is_the_fetch_of_the_pass() {
+    assert_eq!(
+        fetch_args(Effects::DryRun),
+        ["fetch", "origin", "--no-prune", "--no-auto-maintenance"]
+    );
+    assert_eq!(fetch_args(Effects::Write), ["fetch", "origin", "--prune"]);
+    let write = Context {
+        effects: Effects::Write,
+        ..context()
+    };
+    for end in [
+        CommandEnd::NotRun("timed out".into()),
+        CommandEnd::Unstarted("spawn: gone".into()),
+    ] {
+        let error = ReadError::Fetch(CommandError {
+            program: "git",
+            argument: "fetch".into(),
+            end,
+        });
+        assert_eq!(next(&error), DRY_RUN_AGAIN);
+        assert_eq!(
+            read_again(&write, &selected(), &error),
+            "git -C /repos/widget fetch origin --prune"
+        );
+    }
+}
+
 #[test]
 fn a_fetch_that_git_never_answered_is_run_again_as_git() {
     for cause in ["timed out", "No such file or directory"] {
@@ -58,7 +88,7 @@ fn a_fetch_that_git_never_answered_is_run_again_as_git() {
             end: CommandEnd::NotRun(cause.into()),
         });
         assert_eq!(error.to_string(), format!("git: {cause}"));
-        assert_eq!(next(&error), "git -C /repos/widget fetch origin");
+        assert_eq!(next(&error), DRY_RUN_AGAIN);
     }
 }
 
@@ -77,7 +107,7 @@ fn an_interrupted_fetch_is_its_own_end_and_is_run_again_as_git() {
         })
     ));
     assert_eq!(error.to_string(), "git: interrupted");
-    assert_eq!(next(&error), "git -C /repos/widget fetch origin");
+    assert_eq!(next(&error), DRY_RUN_AGAIN);
 }
 
 #[test]
@@ -364,22 +394,48 @@ fn old_lock(path: &std::path::Path) {
         .expect("backdated");
 }
 
-/// Runs a board fetch that takes `lock`, if any, and ignores SIGTERM: only the
-/// wall's kill ends it.
+/// `fetch_board` of `program` in `repo`, under `effects`.
+#[cfg(unix)]
+fn fetch_in(
+    repo: &std::path::Path,
+    effects: Effects,
+    program: &std::path::Path,
+) -> Result<(), CommandError> {
+    fetch_board(
+        &Context {
+            effects,
+            ..context()
+        },
+        &Selected {
+            dir: repo.to_path_buf(),
+            ..selected()
+        },
+        (
+            Box::leak(program.display().to_string().into_boxed_str()),
+            &["fetch"],
+        ),
+        Duration::from_secs(3),
+    )
+}
+
+/// Runs a board fetch that takes `locks` and ignores SIGTERM: only the wall's
+/// kill ends it.
 #[cfg(unix)]
 fn fetch_past_its_wall(
     scratch: &std::path::Path,
     repo: &std::path::Path,
-    lock: Option<&std::path::Path>,
+    effects: Effects,
+    locks: &[&std::path::Path],
 ) {
     use std::os::unix::fs::PermissionsExt;
     // The command is a stub, passed by path.
     let bin = scratch.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
     let stub = bin.join("git");
-    let take = lock.map_or(String::new(), |lock| {
-        format!("touch '{}'\n", lock.display())
-    });
+    let take: String = locks
+        .iter()
+        .map(|lock| format!("touch '{}'\n", lock.display()))
+        .collect();
     std::fs::write(
         &stub,
         format!(
@@ -390,19 +446,7 @@ fn fetch_past_its_wall(
     .expect("stub");
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("mode");
     let started = std::time::Instant::now();
-    let error = fetch_board(
-        &context(),
-        &Selected {
-            dir: repo.to_path_buf(),
-            ..selected()
-        },
-        (
-            Box::leak(stub.display().to_string().into_boxed_str()),
-            &["fetch"],
-        ),
-        Duration::from_secs(3),
-    )
-    .expect_err("it hangs");
+    let error = fetch_in(repo, effects, &stub).expect_err("it hangs");
     assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(scratch.join("taken").exists(), "the stub ran to its wait");
@@ -416,7 +460,12 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
     std::fs::create_dir_all(&locks).expect("refs");
     // A lock from before the fetch is not the fetch's: it stays.
     old_lock(&locks.join("old.lock"));
-    fetch_past_its_wall(&scratch, &repo, Some(&locks.join("chore.lock")));
+    fetch_past_its_wall(
+        &scratch,
+        &repo,
+        Effects::DryRun,
+        &[&locks.join("chore.lock")],
+    );
     assert!(!locks.join("chore.lock").exists());
     assert!(locks.join("old.lock").exists());
 }
@@ -429,7 +478,7 @@ fn a_fetch_past_its_wall_leaves_no_reftable_lock() {
     std::fs::create_dir_all(&reftable).expect("reftable");
     old_lock(&reftable.join("old.lock"));
     let lock = reftable.join("tables.list.lock");
-    fetch_past_its_wall(&scratch, &repo, Some(&lock));
+    fetch_past_its_wall(&scratch, &repo, Effects::DryRun, &[&lock]);
     assert!(!lock.exists());
     assert!(reftable.join("old.lock").exists());
 }
@@ -439,7 +488,7 @@ fn a_fetch_past_its_wall_leaves_no_reftable_lock() {
 fn a_fetch_past_its_wall_leaves_no_shallow_lock() {
     let (scratch, repo) = scratch_repo("board-fetch-shallow");
     let lock = repo.join(".git/shallow.lock");
-    fetch_past_its_wall(&scratch, &repo, Some(&lock));
+    fetch_past_its_wall(&scratch, &repo, Effects::DryRun, &[&lock]);
     assert!(!lock.exists());
 }
 
@@ -449,6 +498,53 @@ fn a_shallow_lock_from_before_the_fetch_stays() {
     let (scratch, repo) = scratch_repo("board-fetch-old-shallow");
     let lock = repo.join(".git/shallow.lock");
     old_lock(&lock);
-    fetch_past_its_wall(&scratch, &repo, None);
+    fetch_past_its_wall(&scratch, &repo, Effects::DryRun, &[]);
     assert!(lock.exists());
+}
+
+/// Runs a stopped fetch under `effects` that took both packed-refs files: which
+/// of them stay.
+#[cfg(unix)]
+fn packed_refs_files_that_stay(name: &str, effects: Effects) -> [bool; 2] {
+    let (scratch, repo) = scratch_repo(name);
+    let files = ["packed-refs.lock", "packed-refs.new"].map(|file| repo.join(".git").join(file));
+    fetch_past_its_wall(&scratch, &repo, effects, &[&files[0], &files[1]]);
+    files.map(|file| file.exists())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pruning_fetch_past_its_wall_leaves_no_packed_refs_file() {
+    let stay = packed_refs_files_that_stay("board-fetch-packed", Effects::Write);
+    assert_eq!(stay, [false, false]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dry_run_fetch_past_its_wall_leaves_the_packed_refs_files() {
+    let stay = packed_refs_files_that_stay("board-fetch-packed-dry", Effects::DryRun);
+    assert_eq!(stay, [true, true]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_cannot_be_spawned_sweeps_nothing() {
+    let (scratch, repo) = scratch_repo("board-fetch-unstarted");
+    let git_dir = repo.join(".git");
+    std::fs::create_dir_all(git_dir.join("refs/remotes/origin")).expect("refs");
+    let locks = [
+        "refs/remotes/origin/chore.lock",
+        "packed-refs.lock",
+        "shallow.lock",
+    ]
+    .map(|lock| git_dir.join(lock));
+    for lock in &locks {
+        std::fs::write(lock, "").expect("lock");
+    }
+    let error =
+        fetch_in(&repo, Effects::Write, &scratch.join("no-such-git")).expect_err("nothing to run");
+    assert!(matches!(error.end, CommandEnd::Unstarted(_)), "{error}");
+    for lock in &locks {
+        assert!(lock.exists(), "{}", lock.display());
+    }
 }
