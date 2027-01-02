@@ -18,4 +18,4 @@ repos = ["relais"]
 - The open [curved-anvil](curved-anvil-stranded-s-board-fetch-sweep-moves-onto-fetch-lo.md), which moves the board-fetch sweep onto `fetch_locks.rs`.
 
 ## Answer looks like
-`fetch_locks::clear` removes `reftable/**/*.lock` and `shallow.lock` modified since 2 s before the fetch, with a test for each, and `features/stop-a-running-command.md` states it.
+`fetch_locks::clear` removes `reftable/**/*.lock` and `shallow.lock` modified since 2 s before the fetch, with a test for each, and `features/stop-a-running-command.md` states it. It keeps the rule hidden-bean (greenlift PR #1932) set for the board fetch and the note at the top of `fetch_locks.rs` states: only a pruning fetch clears `packed-refs.lock` and `packed-refs.new`, so a `--no-prune` fetch through `fetch_locks::clear` leaves them.

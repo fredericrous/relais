@@ -17,4 +17,4 @@ repos = ["relais"]
 - The three blockers in `blocked_by`.
 
 ## Answer looks like
-`clear_fetch_locks` calls the shared `fetch_locks.rs` sweep, and the board-fetch tests stay green with no change in what is removed.
+`clear_fetch_locks` calls the shared `fetch_locks.rs` sweep, and the board-fetch tests stay green with no change in what is removed. It keeps hidden-bean's rule (greenlift PR #1932) that only a pruning fetch clears `packed-refs.lock` and `packed-refs.new`: `fetch_locks::clear` always removes them today, so a `--dry-run` (`--no-prune`) board fetch must not lose that rule in the move.
