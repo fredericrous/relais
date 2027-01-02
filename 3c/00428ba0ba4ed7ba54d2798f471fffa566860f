@@ -1,0 +1,17 @@
+greengate-provenance-v1
+commit 3c00428ba0ba4ed7ba54d2798f471fffa566860f
+tree e85d44c86a1bfeefc4da9e7d7b8f927f578a844c
+canon 9351bdee17fb85fd4f3e5535a7d65194a82a3cf1
+patch b6425f4e7798bc5a80647017b71a60f1811af79c
+plan docs/plans/2027-01-02-lock-removal-claim-corrected.md ec52cc7d60bec6187f563810731f38ee718e87fb25160be5e415be7357b722eb
+review reviewed 2b7808f531e60bb16cdafae698ff15ccb05b76a535820fd328f36e011aec8334
+code-review lang:rust reviewed 2b7808f531e60bb16cdafae698ff15ccb05b76a535820fd328f36e011aec8334
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAV4niFNcTTX6arz/B3pQIr7liwc9Y7UAmSDsOSoivkr
+Ypah+d/mjM2SF0OXcqUzq/tfu5+7vyPTja6/xZXADiAA==
+-----END SSH SIGNATURE-----
