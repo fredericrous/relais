@@ -78,6 +78,19 @@ edited in place; no paragraph is rewritten.
 - `cargo fmt --check` and `cargo doc -p greenlift -p greenlift-core -p greenlift-programme --no-deps` pass.
 - `relais programme check docs/programmes/fleet-orchestrator` exits 0.
 
+## Verification results
+
+- "ref writes" count: all ten files listed; 2 each in `repository.rs` and the feature file, 1 in the others.
+- `.rs` diff: 0 non-comment lines. `cargo fmt --check` and `relais programme check` exit 0.
+- `cargo doc` (three packages) exit 0, with private-link and unresolved-link warnings in `greenlift`, `-core` and `-programme`.
+- `curly-yarn` was not on `origin/main` at the check (2027-01-02); recount after it lands.
+- Held: relais `run-6640ce1a8d17d-5e2a` ended `budget_exhausted` in `pre-commit-cargo-test`, so the full test gate has no result.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (90k, 32 s). Fixed: results recorded. deliberate: Resolution stays open while held.
+- lang:rust: approve (39k, 19 s). deliberate: wording; "(it removes none)" repeats "no chance" in `fetch_board`.
+
 ## Full reviews (reference)
 
 - backend (sonnet-5-6): approve-with-changes twice. Round 1: verification grep missed claims (high, applied); no re-check after `curly-yarn` (applied). Round 2: 2 hits for `repository.rs` (low, carried). 40k + 31k tokens.
