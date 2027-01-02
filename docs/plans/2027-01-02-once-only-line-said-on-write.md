@@ -98,6 +98,7 @@ as said; the case handled is the reader that went away (EPIPE).
 - 2027-01-02 — say again after a failed write, because a swallowed line that
   counts as said is never seen; the cost is one repeated attempt a tick while
   the reader is gone. decided-by: agent (ADR-0080)
+- 2027-01-02 — held before the pull request: relais run run-664127d3066f4-1266c ended `budget_exhausted` in verification (`plugin-test` stamp). The branch holds the work; left: pull request, merge, the ticket's Resolution.
 - 2027-01-02 — marks shared with a durable record keep today's behaviour,
   because the line is on record there. decided-by: agent (ADR-0080)
 
@@ -133,6 +134,7 @@ as said; the case handled is the reader that went away (EPIPE).
 
 - implementation-review (opus): approve-with-changes; test closures take an enum, reader-gone runs assert success, plan results recorded, feature rule updated.
 - delta approve-with-changes and backend (sonnet) approve-with-changes: two feature-rule wording fixes; lang:rust, unix: approve.
+- confirming delta (opus) approve-with-changes; deliberate: wording, after the delta: the feature rule omits that an already-ended session's fence line is not said again. backend delta: approve.
 - deliberate: lang:rust's `Vec<bool>` in `daily_warnings` stays; it reads as the two questions it answers.
 - deliberate: `try_say` answers `bool`, as the plan prescribes; the `io::Error` has no one to read it.
 
