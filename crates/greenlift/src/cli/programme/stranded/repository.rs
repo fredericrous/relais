@@ -273,7 +273,8 @@ fn fetch_board(
             move || crate::cli::ctx::say(announce)
         });
     signal_in_sweep_for_test();
-    let (removed, failures) = clear_fetch_locks(&git_dir, since, context.effects);
+    let (removed, failures) =
+        clear_fetch_locks(&git_dir, since, context.effects, std::time::Instant::now);
     drop(reading);
     match spawned {
         Ok(handle) => drop(handle.join()), // a panic there: the panic hook already reported it
@@ -338,11 +339,13 @@ fn common_git_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
 /// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin`,
 /// `refs/tags` and `reftable`, `shallow.lock`, and, when `effects` is `Write`,
 /// so the fetch pruned, `packed-refs.lock` and `packed-refs.new`) that were
-/// modified since `since`: how many went, and why each that stays does.
+/// modified since `since`: how many went, and why each that stays does. `now`
+/// is the clock both [`SWEEP_WALL`]s read.
 fn clear_fetch_locks(
     git_dir: &std::path::Path,
     since: std::time::SystemTime,
     effects: Effects,
+    mut now: impl FnMut() -> std::time::Instant,
 ) -> (usize, Vec<String>) {
     let mut pending = vec![
         git_dir.join("refs/remotes/origin"),
@@ -358,12 +361,12 @@ fn clear_fetch_locks(
         Effects::DryRun => {}
     }
     let mut failures = Vec::new();
-    let deadline = std::time::Instant::now() + SWEEP_WALL;
+    let deadline = now() + SWEEP_WALL;
     let mut searched_out = false;
     'search: while let Some(directory) = pending.pop() {
         // Checked before each directory too: empty or unreadable ones never
         // reach the entry loop's check.
-        if std::time::Instant::now() >= deadline {
+        if now() >= deadline {
             searched_out = true;
             break;
         }
@@ -376,7 +379,7 @@ fn clear_fetch_locks(
             }
         };
         for entry in entries {
-            if std::time::Instant::now() >= deadline {
+            if now() >= deadline {
                 searched_out = true;
                 break 'search;
             }
@@ -402,10 +405,10 @@ fn clear_fetch_locks(
     if searched_out {
         failures.push("the search for locks ran out of time".to_string());
     }
-    let deadline = std::time::Instant::now() + SWEEP_WALL;
+    let deadline = now() + SWEEP_WALL;
     let mut removed = 0;
     for file in files {
-        if std::time::Instant::now() >= deadline {
+        if now() >= deadline {
             failures.push("the removal of locks ran out of time".to_string());
             break;
         }

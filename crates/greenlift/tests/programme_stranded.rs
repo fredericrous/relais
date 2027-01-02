@@ -945,6 +945,16 @@ fn a_sigterm_while_the_board_fetch_holds_its_ref_locks_leaves_no_lock() {
 /// `chore/green` and ignores SIGTERM and SIGINT, so only a SIGKILL ends it
 /// and git gets no chance to remove the lock.
 fn a_git_that_ignores_sigterm_in_its_fetch(world: &World, clone: &Path) -> PathBuf {
+    a_git_that_ignores_sigterm_in_its_fetch_after(world, clone, "")
+}
+
+/// [`a_git_that_ignores_sigterm_in_its_fetch`] that runs the shell lines
+/// `first` before anything else.
+fn a_git_that_ignores_sigterm_in_its_fetch_after(
+    world: &World,
+    clone: &Path,
+    first: &str,
+) -> PathBuf {
     let real = std::env::var("PATH")
         .unwrap_or_default()
         .split(':')
@@ -959,7 +969,7 @@ fn a_git_that_ignores_sigterm_in_its_fetch(world: &World, clone: &Path) -> PathB
     world.script(
         "git",
         &format!(
-            "#!/bin/sh\nif [ \"$1 $2 $3\" = 'fetch origin --prune' ]; then\n\
+            "#!/bin/sh\n{first}if [ \"$1 $2 $3\" = 'fetch origin --prune' ]; then\n\
              touch \"$('{real}' rev-parse --git-common-dir)/refs/remotes/origin/chore/green.lock\"\n\
              trap '' TERM INT\necho $$ >> '{hung}'\nwhile :; do sleep 1; done\nfi\n\
              exec '{real}' \"$@\"\n",
@@ -1070,6 +1080,42 @@ fn a_lock_that_stays_is_said_under_quiet() {
     );
     assert!(stuck.is_dir(), "{said}");
     assert_eq!(locks_under(&git_dir), Vec::<PathBuf>::new(), "{said}");
+}
+
+/// When the git directory of a killed board fetch could not be read, that is
+/// said with its cause and the hint, whatever `--quiet` says, and no sweep
+/// runs.
+#[test]
+fn a_killed_fetch_whose_git_dir_is_unknown_says_so_and_sweeps_nothing() {
+    let world = World::new();
+    let clone = world.widget();
+    // The stub's own `rev-parse` runs the real git, not this line.
+    let git_dir = a_git_that_ignores_sigterm_in_its_fetch_after(
+        &world,
+        &clone,
+        "if [ \"$*\" = 'rev-parse --git-common-dir' ]; then exit 128; fi\n",
+    );
+    let lock = git_dir.join("refs/remotes/origin/chore/green.lock");
+    let said = signal_hung_with(
+        &world,
+        (libc::SIGINT, 1),
+        |command| {
+            command.arg("--quiet");
+        },
+        || assert!(lock.is_file(), "the fetch holds the ref's lock"),
+    );
+    let warning = "greenlift: stranded: widget: could not look for locks the stopped \
+                   fetch left: git rev-parse exit 128";
+    let hint = "greenlift: stranded: widget: if the next fetch fails with \"cannot lock ref\"";
+    for wanted in [warning, hint] {
+        assert_eq!(said.matches(wanted).count(), 1, "{wanted}: {said}");
+    }
+    assert!(said.find(warning) < said.find(hint), "{said}");
+    assert!(
+        !said.contains("clearing the stopped fetch's locks"),
+        "{said}"
+    );
+    assert!(lock.is_file(), "{said}");
 }
 
 /// `signal` while the `git rev-parse --git-common-dir` before the board fetch
