@@ -132,6 +132,8 @@ as said; the case handled is the reader that went away (EPIPE).
 ## Implementation review
 
 - implementation-review (opus): approve-with-changes; test closures take an enum, reader-gone runs assert success, plan results recorded, feature rule updated.
+- delta approve-with-changes and backend (sonnet) approve-with-changes: two feature-rule wording fixes; lang:rust, unix: approve.
+- deliberate: lang:rust's `Vec<bool>` in `daily_warnings` stays; it reads as the two questions it answers.
 - deliberate: `try_say` answers `bool`, as the plan prescribes; the `io::Error` has no one to read it.
 
 ## Full reviews (reference)
