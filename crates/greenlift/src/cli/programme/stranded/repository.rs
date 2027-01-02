@@ -152,7 +152,7 @@ impl std::error::Error for ReadError<'_> {
 
 /// Runs a command that has to exit 0; its stdout. It is a guarded read: a
 /// deferred signal sends its process group SIGTERM and kills what still
-/// runs 1 s later, so a `git fetch` removes the ref locks it holds instead
+/// runs 1 s later, so a `git fetch` removes the locks it holds instead
 /// of leaving them to fail the next fetch.
 fn output(
     selected: &Selected,
@@ -186,8 +186,8 @@ const SWEEP_WALL: Duration = Duration::from_secs(5);
 
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
 /// its wall, a death by a signal; a git that exited non-zero on its own with
-/// a signal pending reads the same), git may not have removed its ref locks: SIGKILL
-/// gives it no chance, and the group is dead by now. The ref locks modified
+/// a signal pending reads the same), git may not have removed its locks: SIGKILL
+/// gives it no chance, and the group is dead by now. The locks modified
 /// since the fetch started (a concurrent git's in the same checkout included)
 /// are removed, so the next fetch does not trip on them.
 fn fetch_board(
@@ -216,13 +216,14 @@ fn fetch_board(
     }
     let name = &selected.name;
     // Said whatever `--quiet` says: the first signal's line promised that a
-    // repeat quits once git ends and its ref locks are cleared, and a lock
+    // repeat quits once git ends and its locks are cleared, and a lock
     // that stays fails the next fetch.
     let warn = |line: String| crate::cli::ctx::say(said_line(&line));
     let hint = || {
         warn(format!(
-            "{name}: if the next fetch fails with \"cannot lock ref\", \
-             remove the .lock file it names once no git runs there"
+            "{name}: if the next fetch fails with \"cannot lock ref\" or \
+             \".lock': File exists\", remove that .lock file (with reftable, \
+             reftable/tables.list.lock in the common git directory) once no git runs there"
         ));
     };
     let git_dir = match git_dir {
@@ -230,7 +231,7 @@ fn fetch_board(
         Err(cause) => {
             drop(reading);
             warn(format!(
-                "{name}: could not look for ref locks the stopped fetch left: {cause}"
+                "{name}: could not look for locks the stopped fetch left: {cause}"
             ));
             hint();
             return fetched.map(|_| ());
@@ -246,7 +247,7 @@ fn fetch_board(
     // must not keep a repeated signal deferred. Joined once the guard is
     // gone, so the lines keep their order.
     let announce = said_line(&format!(
-        "{name}: clearing the stopped fetch's ref locks{waits}"
+        "{name}: clearing the stopped fetch's locks{waits}"
     ));
     let spawned = std::thread::Builder::new()
         .name("stranded-lock-sweep".into())
@@ -264,11 +265,11 @@ fn fetch_board(
     }
     if removed > 0 {
         context.say(&format!(
-            "{name}: removed {removed} ref lock(s) the stopped fetch left"
+            "{name}: removed {removed} lock(s) the stopped fetch left"
         ));
     }
     for failure in &failures {
-        warn(format!("{name}: a ref lock stays: {failure}"));
+        warn(format!("{name}: a lock stays: {failure}"));
     }
     if !failures.is_empty() {
         hint();
@@ -317,9 +318,10 @@ fn common_git_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin` and
-/// `refs/tags`, and `packed-refs.lock` and `packed-refs.new`) that were
-/// modified since `since`: how many went, and why each that stays does.
+/// Removes the `*.lock` files a fetch takes (under `refs/remotes/origin`,
+/// `refs/tags` and `reftable`, and `packed-refs.lock`, `shallow.lock` and
+/// `packed-refs.new`) that were modified since `since`: how many went, and why
+/// each that stays does.
 fn clear_fetch_locks(
     git_dir: &std::path::Path,
     since: std::time::SystemTime,
@@ -327,10 +329,12 @@ fn clear_fetch_locks(
     let mut pending = vec![
         git_dir.join("refs/remotes/origin"),
         git_dir.join("refs/tags"),
+        git_dir.join("reftable"),
     ];
     let mut files = vec![
         git_dir.join("packed-refs.lock"),
         git_dir.join("packed-refs.new"),
+        git_dir.join("shallow.lock"),
     ];
     let mut failures = Vec::new();
     let deadline = std::time::Instant::now() + SWEEP_WALL;
@@ -375,13 +379,13 @@ fn clear_fetch_locks(
         }
     }
     if searched_out {
-        failures.push("the search for ref locks ran out of time".to_string());
+        failures.push("the search for locks ran out of time".to_string());
     }
     let deadline = std::time::Instant::now() + SWEEP_WALL;
     let mut removed = 0;
     for file in files {
         if std::time::Instant::now() >= deadline {
-            failures.push("the removal of ref locks ran out of time".to_string());
+            failures.push("the removal of locks ran out of time".to_string());
             break;
         }
         let fresh = match std::fs::symlink_metadata(&file).and_then(|meta| meta.modified()) {

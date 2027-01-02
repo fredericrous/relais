@@ -1021,7 +1021,7 @@ fn a_third_signal_during_the_lock_sweep_leaves_no_lock() {
     );
     assert!(
         said.contains(
-            "greenlift: stranded: widget: clearing the stopped fetch's ref locks; \
+            "greenlift: stranded: widget: clearing the stopped fetch's locks; \
              a repeated signal waits\n"
         ),
         "{said}"
@@ -1053,10 +1053,10 @@ fn a_lock_that_stays_is_said_under_quiet() {
         || std::fs::create_dir(&stuck).expect("a lock that cannot be removed"),
     );
     let sweep = said
-        .find("greenlift: stranded: widget: clearing the stopped fetch's ref locks")
+        .find("greenlift: stranded: widget: clearing the stopped fetch's locks")
         .unwrap_or_else(|| panic!("the sweep line under --quiet: {said}"));
     let stays = said
-        .find("greenlift: stranded: widget: a ref lock stays: ")
+        .find("greenlift: stranded: widget: a lock stays: ")
         .unwrap_or_else(|| panic!("the warning under --quiet: {said}"));
     let hint = "greenlift: stranded: widget: if the next fetch fails with \"cannot lock ref\"";
     let hinted = said
@@ -1101,7 +1101,7 @@ fn a_signal_during_the_board_fetch_s_rev_parse_starts_no_fetch(signal: libc::c_i
     ] {
         assert!(said.contains(wanted), "{wanted}: {said}");
     }
-    for unwanted in ["failed", "next:", "could not look for ref locks"] {
+    for unwanted in ["failed", "next:", "could not look for locks"] {
         assert!(!said.contains(unwanted), "{unwanted}: {said}");
     }
     assert_eq!(world.read("fetches"), "", "{said}");
