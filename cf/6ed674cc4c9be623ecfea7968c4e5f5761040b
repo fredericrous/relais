@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit cf6ed674cc4c9be623ecfea7968c4e5f5761040b
+tree 34d699bbf141b44f97ebd882645e834123b1dccc
+canon fe0725605b4ad686263e6c01d6a2fc6651486919
+patch f60a855f2b717b1e1a975203d328b41a35d8f5d5
+plan docs/plans/2027-01-02-load-fetch-clears-its-lock.md b551c94d101d36b285e4b0c8651042d325f4bac98b3681747a8a18777102e9be
+review by-patch 860ef3e1056cc6066bec9966ce5eb5f00e27b6dac848917ec6c77c72a32847d6
+code-review backend by-patch 860ef3e1056cc6066bec9966ce5eb5f00e27b6dac848917ec6c77c72a32847d6
+code-review lang:rust by-patch 860ef3e1056cc6066bec9966ce5eb5f00e27b6dac848917ec6c77c72a32847d6
+code-review unix by-patch 860ef3e1056cc6066bec9966ce5eb5f00e27b6dac848917ec6c77c72a32847d6
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAoi9jZeafK2iBovcDL2nOBRObF2vkdpXKH59OattjGM
+GzuANQCdbAjtB9iCtCYpgjPy69rMcL/QuXwS1iKqP4Cg==
+-----END SSH SIGNATURE-----
