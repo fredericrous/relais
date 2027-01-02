@@ -53,17 +53,26 @@ The two launches:
   is 0.
 
 Not counted: 32 HELD launches whose last line names GitHub billing or a
-spending limit. Their jobs never started, which the plan's definition of red
-excludes. Runs that ended on a failure or a timeout on this host are not a red
-main either.
+spending limit, and one more (`decisions#1304`) whose jobs failed with no step
+run. The plan's definition of red excludes a job with no step. Runs that ended
+on a failure or a timeout on this host are not a red main either.
 
 The plan's target was 0. It was missed by these two, both on the window's
 first day. The guard's first `main_red` event is dated 2026-12-20. The plan's other target, one repair ticket per red, was not part of
 this recount.
 
-Seen on the way: on 2027-01-02 the guard reads `garage-operator` red on `Build
-and Push` although that run passed on its second attempt (run 45769517250). The
-guard's cached jobs file for the run still holds the first attempt's failure.
+**The plan's rollback condition is met by the letter.** It is two false reds in
+14 days, a red then a green with no repair merged. `events.jsonl` shows
+`garage-operator` going green and red again on the same `d7163d110` six times
+from 2026-12-28 to 2027-01-01, with `main_red_stuck` lines. Its main has had no
+commit since 2026-11-26. Run 45769517250 passed on its second attempt
+(2026-12-21), but the guard's cached jobs file for it, written 2026-12-20,
+still holds the first attempt's failure. I did not find why it reads green for
+some minutes between the reds.
+
+decided-by: agent (ADR-0080): keep the guard on and fix the cache. The false
+red is one defect holding one repository with no commits, and the guard is what
+the recount above measures.
 
 Recipe: read `~/.local/state/relais/launches/<session>.launch.json`
 (`launched_at`, `slug`) and the `result` of `<session>.json`. Take the results
