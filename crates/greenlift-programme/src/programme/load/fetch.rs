@@ -126,9 +126,9 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// The child stays in greenlift's own process group, so a terminal Ctrl-C
 /// reaches git and its ssh, and git removes its own lock files; the
 /// backstop asks it to stop with SIGTERM, which git also cleans up after
-/// (though a SIGTERM or SIGINT during its ref writes can leave a 0-byte lock,
-/// and on SIGKILL it removes none),
-/// and kills it when it did not stop within the grace period. A parent may
+/// and kills it when it did not stop within the grace period. A SIGTERM or
+/// SIGINT during git's ref writes can leave a 0-byte lock, and on SIGKILL git
+/// removes none. A parent may
 /// signal greenlift's pid alone (`timeout --foreground`, a hook's limit that
 /// sends SIGTERM to its child alone). A command that deferred its signals
 /// ([`interrupt::defer`]: the drive, the tick) then stops git as the

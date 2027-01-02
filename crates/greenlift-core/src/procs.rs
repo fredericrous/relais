@@ -1076,10 +1076,10 @@ pub fn run_interruptible(
 
 /// [`run_with_timeout`] for a command that only reads: a cancel asks its
 /// process group to end first (SIGTERM), so git removes its own lock files
-/// (though a SIGTERM or SIGINT during its ref writes can leave a 0-byte lock,
-/// and on SIGKILL it removes none),
 /// and kills what is left [`CANCEL_GRACE`] later, or at once on a second
 /// interrupt ([`interrupt::second_asked`]). The wall still kills at once.
+/// A SIGTERM or SIGINT during git's ref writes can leave a 0-byte lock, and
+/// on SIGKILL git removes none.
 pub fn run_read_with_timeout(
     mut command: Command,
     wall_timeout: Duration,

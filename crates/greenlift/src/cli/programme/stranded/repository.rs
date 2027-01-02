@@ -204,8 +204,8 @@ fn fetch_args(effects: Effects) -> &'static [&'static str] {
 /// The board's fetch. When it ended without git's own exit (a signal's kill,
 /// its wall, a death by a signal; a git that exited non-zero on its own with
 /// a signal pending reads the same), git may not have removed its locks: SIGKILL
-/// gives it no chance (it removes none), a SIGTERM or SIGINT during its
-/// ref writes can leave a 0-byte lock, and the group is dead by now. The locks modified
+/// gives it no chance, and a SIGTERM or SIGINT during its
+/// ref writes can leave a 0-byte lock. The group is dead by now. The locks modified
 /// since the fetch started (a concurrent git's in the same checkout included)
 /// are removed, so the next fetch does not trip on them. A command that could
 /// not be spawned locked nothing: nothing is swept.

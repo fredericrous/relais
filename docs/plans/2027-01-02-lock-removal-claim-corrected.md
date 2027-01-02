@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/vacant-harp-the-stranded-doc-comment-says-sigterm-always-rem
 repos: [relais]
 adrs: []
@@ -10,7 +10,7 @@ plan-id: p-01MBA2VRGF2TAC1ASXNVWFDZC1
 
 ## Review panel
 
-📍 relais · 1 phase · 424 words · next: implement Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex (gpt-6-astra).
+📍 relais · 1 phase · 424 words. Panel: backend, lang:rust, tui, unix (sonnet-5-6), codex (gpt-6-astra).
 **Verdicts:** 3 approve-with-changes, 1 approve; 4 carried (1 codex); words 363 → 424 (×1.17).
 👉 **Decide:** none — the programme covers it (ADR-0080).
 **Changed by review:** phrase count replaces grep; re-check after curly-yarn; SIGKILL wording.
@@ -86,9 +86,11 @@ edited in place; no paragraph is rewritten.
 - `curly-yarn` was not on `origin/main` at the check (2027-01-02); recount after it lands.
 - relais `run-6640ce1a8d17d-5e2a` ended `budget_exhausted` in `pre-commit-cargo-test`. Relaunched session: rebased on `9b8af46275`, count, `.rs` diff, `cargo fmt --check` and `relais programme check` repeated with the same results; no successor run. Project mode `rnd` runs no test gate before the push.
 
+- Read of the 12 hits in the ten files: each limits removal to SIGTERM and SIGINT and says a 0-byte lock can stay.
+
 ## Implementation review
 
-- implementation-review: approve-with-changes (90k, 32 s). Fixed: results recorded. deliberate: Resolution stays open while held.
+- implementation-review: approve-with-changes (90k, 32 s). Fixed: results recorded. the ticket was closed after the relaunch.
 - lang:rust: approve (39k, 19 s). deliberate: wording; "(it removes none)" repeats "no chance" in `fetch_board`.
 
 ## Full reviews (reference)
