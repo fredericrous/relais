@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 7790f2acc9062c0b203a6a2789ab2849ecbebd60
+tree 835230b8c54fe7d37dfad5eeee9642e20474ca5c
+canon acbbcc2bf6a109b6d56a270bca1c84b329674d89
+patch 6bdfa4a2d72a60192d14225cd071afcf50dfe6db
+plan docs/plans/2027-01-01-lock-sweep-cases-tested.md ba23539d5c5b462cd1cf6f6cc73fe054915961bd9e28c2fbfe960b25474277ca
+review reviewed cc4b7061de9ede114134fa3f0145c71ec5cdd200f0940a34ceb24fe86e58b991
+code-review backend reviewed cc4b7061de9ede114134fa3f0145c71ec5cdd200f0940a34ceb24fe86e58b991
+code-review lang:rust reviewed cc4b7061de9ede114134fa3f0145c71ec5cdd200f0940a34ceb24fe86e58b991
+code-review unix reviewed cc4b7061de9ede114134fa3f0145c71ec5cdd200f0940a34ceb24fe86e58b991
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAl+ELSuKKQ5Sq71g3SojWijU0YzfDJnDiJaEmRp9P2r
+fVOBgFpSMxIbj7gZoRRB0Kx2f+HQ+yI66LAX1KEcdfDg==
+-----END SSH SIGNATURE-----
