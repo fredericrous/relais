@@ -30,8 +30,8 @@ gist: three of the four fetches already cleared the lock; the load fetch now doe
   it also removes the 0-byte lock a signal in the ref writes leaves.
 - Step fetch and reap fetches (`reap/fetch.rs`): already covered by `bbd72a98bf` (fix(reap): clear
   the locks a killed fetch left), which sweeps on a cancel, the wall or a signal.
-- Load fetch (`load/fetch.rs`, the programme load every programme command runs first): the one
-  that left it, and the one this ticket changes. Plan `docs/plans/2027-01-02-load-fetch-clears-its-lock.md`:
+- Load fetch (`load/fetch.rs`, the fetch before a programme is read, unless `--no-fetch`): the
+  one that left it, and the one this ticket changes. Plan `docs/plans/2027-01-02-load-fetch-clears-its-lock.md`:
   when its `git` ends by a signal, the ref locks modified since 2 s before it started are removed
   (`fetch_locks::clear`), the fetch runs with `--no-auto-maintenance`, and `fetch_all` says how many
   were removed and names each that may stay. Tests `a_git_sigint_ends_in_its_ref_writes_leaves_no_lock`
