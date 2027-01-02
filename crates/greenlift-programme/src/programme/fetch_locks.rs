@@ -6,7 +6,7 @@
 //! ("cannot lock ref"). Once the fetch's group is dead, [`clear`] removes the
 //! ref locks modified since the fetch started.
 //!
-//! holds-until: the board fetch's sibling tickets land (hidden-bean, limber-cork) — `stranded`'s board fetch keeps its own copy of this sweep in `crates/greenlift/src/cli/programme/stranded/repository.rs` (`clear_fetch_locks`) while they edit it; a fix here belongs there too until that copy moves onto this module. That copy also clears `reftable/**/*.lock` and `shallow.lock`, which this one does not yet: carry both over when it moves here.
+//! holds-until: the board fetch's sibling ticket lands (limber-cork) — `stranded`'s board fetch keeps its own copy of this sweep in `crates/greenlift/src/cli/programme/stranded/repository.rs` (`clear_fetch_locks`) while that ticket edits it; a fix here belongs there too until that copy moves onto this module. That copy also clears `reftable/**/*.lock` and `shallow.lock`, which this one does not yet, and removes `packed-refs.lock` and `packed-refs.new` only when its fetch pruned (`Effects::Write`), while [`clear`] always removes them: carry all three over when it moves here.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};

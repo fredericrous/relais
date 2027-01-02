@@ -58,11 +58,13 @@ A `--dry-run` pass, whose fetch is `--no-prune`, no longer removes `packed-refs.
 Observed on the branch rebased onto 5cdd53ecd1:
 - unspawnable git under `Write`: error `Unstarted`, the ref, packed-refs and shallow locks stay. With `Unstarted` counted as a stopped fetch the test fails.
 - stopped fetch: under `DryRun` both packed-refs files stay, under `Write` both go; the ref lock goes. With `packed-refs.lock` swept under `DryRun` the test fails.
-- fetch arguments and `next:` lines under both effects: as stated in Behaviour.
+- `next:` of a failed fetch: `git -C /repos/widget fetch origin --no-prune --no-auto-maintenance` under `DryRun`, `git -C /repos/widget fetch origin --prune` under `Write`.
+- real run, `GIT_TRACE` on, scratch home and repository, git 2.56.1: `greenlift programme stranded --dry-run --repo r`. Expected: the dry-run fetch arguments, no maintenance. Actual: exit 0, the trace has `git fetch origin --no-prune --no-auto-maintenance` and no `maintenance` or `pack-refs`. With origin's URL broken: exit 1, `git fetch exit 128`, then `next: git -C …/r fetch origin --no-prune --no-auto-maintenance`.
 - `cargo test -p greenlift-programme -- reap stranded` and `cargo test -p greenlift stranded` (`programme_stranded` included): pass. `cargo clippy --all-targets -- -D warnings` on both crates: clean.
 
 ## Features
 - `stop-a-running-command`: the board fetch's Rule says a fetch that could not be spawned removes no lock, and that a `--dry-run` sweep leaves the packed-refs files.
+- `work-programme-tickets`: the `next:` of a failed board fetch carries the fetch's own flags.
 
 ## Decision log
 - 2027-01-02: rebased over #1930 and the reap's own fetch sweep, which landed meanwhile; `reap/fetch.rs` maps its spawn failure to `Unstarted` through the same `From<RunError>`. decided-by: agent (ADR-0080).
