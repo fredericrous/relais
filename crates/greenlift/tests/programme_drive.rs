@@ -4675,7 +4675,8 @@ fn a_sigterm_during_a_dry_run_s_origin_resolution_ends_the_drive_and_its_git() {
 }
 
 /// A SIGINT to the drive alone while its up-front `git fetch` hangs: the
-/// drive ends that git itself, names the lock the fetch left and exits 130.
+/// drive ends that git itself, removes the ref lock under a swept root, names
+/// the other lock the fetch left and exits 130.
 #[test]
 fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
     let world = World::new("sig-fetch");
@@ -4684,12 +4685,18 @@ fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
     let mut drive = world.held_on(
         &["drive", "--all", "--root", &root],
         "",
-        Some(("*fetch --prune -q origin*", git_dir.to_str().expect("utf8"))),
+        Some((
+            "*fetch --no-auto-maintenance --prune -q origin*",
+            git_dir.to_str().expect("utf8"),
+        )),
         &world.root.join("no-sweep.py"),
     );
     // The drive listed the locks before it started the fetch: one that
     // appears while the fetch hangs is one the fetch left.
     std::fs::write(git_dir.join("refs/held.lock"), "").expect("lock");
+    let swept = git_dir.join("refs/remotes/origin/x.lock");
+    std::fs::create_dir_all(swept.parent().expect("parent")).expect("dir");
+    std::fs::write(&swept, "").expect("lock");
     let pids: Vec<i32> = std::fs::read_to_string(world.out.join("hung"))
         .expect("hung")
         .lines()
@@ -4720,6 +4727,12 @@ fn a_sigint_during_the_up_front_fetch_ends_the_drive_and_names_the_lock_left() {
         })
         .count();
     assert_eq!(named, 1, "{said}");
+    assert!(!swept.exists(), "{said}");
+    let removed = stderr
+        .lines()
+        .filter(|line| line.ends_with("/alpha: removed 1 ref lock(s) the stopped fetch left"))
+        .count();
+    assert_eq!(removed, 1, "{said}");
     assert!(
         stderr.contains("greenlift: interrupted; nothing more was started"),
         "{said}"
@@ -4818,7 +4831,7 @@ fn a_second_ctrl_c_during_the_load_s_fetch_leaves_no_git() {
     let (status, took, seen) = a_second_ctrl_c_leaves_no_git(
         "tty-twice-fetch",
         STUCK_GIT,
-        "*fetch --prune -q origin",
+        "*fetch --no-auto-maintenance --prune -q origin",
         |terminal, out| {
             let asked = out.join("asked");
             terminal.wait_for("SIGTERM of the fetch", Duration::from_secs(5), |_| {
@@ -4840,7 +4853,7 @@ fn a_second_ctrl_c_ends_the_wait_for_a_failed_fetch_s_stderr() {
     let (status, took, seen) = a_second_ctrl_c_leaves_no_git(
         "tty-twice-stderr",
         LEAKING_GIT,
-        "*fetch --prune -q origin",
+        "*fetch --no-auto-maintenance --prune -q origin",
         |_, out| {
             holder = std::fs::read_to_string(out.join("holder"))
                 .ok()
@@ -6344,7 +6357,7 @@ fn a_fetch_that_failed_by_itself_is_named_though_sigint_cut_another() {
     sibling_with_ticket(&world, "beta", "open");
     let mut drive = world.signallable_drive(
         "case \"$*\" in\n\
-         *'fetch --prune -q origin'*)\n\
+         *'fetch --no-auto-maintenance --prune -q origin'*)\n\
          \x20 case \"$PWD\" in\n\
          \x20 */alpha) echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\n\
          \x20 */beta) echo $$ > \"$FAKE_DIR/failed\"; echo 'fatal: no route' >&2; exit 128 ;;\n\
@@ -6384,7 +6397,7 @@ fn a_sigint_leaves_the_queued_fetches_unstarted() {
     }
     let mut drive = world.signallable_drive(
         "case \"$*\" in\n\
-         *'fetch --prune -q origin'*)\n\
+         *'fetch --no-auto-maintenance --prune -q origin'*)\n\
          \x20 echo \"$PWD\" >> \"$FAKE_DIR/fetches\"\n\
          \x20 echo $$ >> \"$FAKE_DIR/hung\"; exec sleep 60 ;;\n\
          esac",
