@@ -10,7 +10,7 @@ plan-id: p-01MBA283EQP7Y59DEQQZ14BZ6S
 
 ## Review panel
 
-📍 relais · 1 phase · 600 words · next: verify and land (held). Panel: backend (sonnet-5-6).
+📍 relais · 1 phase · 600 words · next: land. Panel: backend (sonnet-5-6).
 **Verdicts:** 1 approve-with-changes; 3 carried; words 436 → 600 (×1.38).👉 **Decide:** none — the programme covers it (growth past ×1.25 is review fixes; ADR-0080).
 **Changed by review:** failures printed from `fetch_all`; `--no-auto-maintenance`; exit-code test.
 Counts: lang:rust, tui, unix in rounds 1–2; codex ran. 📄 Full reviews: `2027-01-02-load-fetch-clears-its-lock.reviews.md`
@@ -68,7 +68,7 @@ nothing, as today.
 
 ## Phases
 
-- [ ] Phase 1 — sweep the load fetch, test it, state it:
+- [x] Phase 1 — sweep the load fetch, test it, state it:
   `crates/greenlift-programme/src/programme/load/fetch.rs`,
   `crates/greenlift/src/cli/programme/check.rs`, `crates/greenlift/tests/programme_drive.rs`,
   `features/stop-a-running-command.md` (the sweep joins the repeat-signal trigger and Rules),
@@ -99,17 +99,11 @@ nothing, as today.
 
 ## Handoff
 
-2027-01-02. Code is on the branch; Phase 1 still lacks the ticket's Resolution, and no PR is open.
-Held: relais run `run-6640ccaf7d6eb-12cb1` ended `blocked (baseline_unrunnable)`: the base checks
-passed the 1800 s wall on a loaded host. Its `plugin-test` had 1395 passed, 1 failed
-(`ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`, which passes alone).
-
-Observed so far:
-- `cargo test -p greenlift-programme --lib load::`: 82 passed (SIGINT, SIGTERM and coded exit).
-- drive up-front-fetch test: 1 passed.
-- The full `cargo test -p greenlift-programme -p greenlift` was not run in full by this session.
-
-Next: run the full checks, write the Resolution (board: spicy-jar #1887; step and reap:
-`bbd72a98bf`; load: this branch), close the ticket, open the PR.
+2027-01-02, relaunch. Rebased onto `f9df4901fa` (conflicts in `features/stop-a-running-command.md`
+and `docs/SPEC.md` kept main's 0-byte-lock wording beside this plan's). The ticket's Resolution is
+written and the ticket closed. `cargo test -p greenlift-programme -p greenlift`: the greenlift lib
+had 1395 passed, 1 failed (`ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`,
+`ipc.rs` untouched here, passes alone); `cargo test --no-fail-fast -p greenlift-programme` (1013 + 32 passed) and `-p greenlift --test '*'`
+(27 binaries) passed.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=2f03bd3bbd3b -->
