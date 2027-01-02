@@ -25,4 +25,7 @@ The cause named, with a reproduction or a reason the failure cannot recur, and a
 that makes the test deterministic. Filed from the fold of long-flame (#1897), which
 reported it as a leftover; the macOS red itself was repaired by #1794.
 
+It failed again on `test-macos-15-intel` in the post-merge tests of `main` at
+2f39f4d (reported by secure-acorn, PR #1948; inbox line of 2027-01-02).
+
 ## Resolution
