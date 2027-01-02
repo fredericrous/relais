@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit fa435fed9bfbb35850c95bf3547b25501ff670c6
+tree 55452bb4eec69d6286bb995dc73c04a38b4af6e9
+canon 628daa7c026d4a947f3786f61f2c8fd227def55d
+patch 10f01faf4dc5c1b09f375968b74ce24e74818c99
+plan docs/plans/2027-01-01-refused-report-local-branch.md 0a9a84ed51ea060147610c2d574142fbd1025842dae617309cf986f74a2c018d
+review reviewed 140afc4e31a28e2e869c6e93c04a0c2ae16b37d455132a756507e6ea26cfe736
+code-review backend reviewed 140afc4e31a28e2e869c6e93c04a0c2ae16b37d455132a756507e6ea26cfe736
+code-review lang:rust reviewed 140afc4e31a28e2e869c6e93c04a0c2ae16b37d455132a756507e6ea26cfe736
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAhqt01h43g6knIR/GSj5udmKaOTzmRVI6tZ+LupXrma
+IEpc2WVm2W4lfYeo2QGGhhtFdUQz0Ja30Qsi8jQhkvBA==
+-----END SSH SIGNATURE-----
