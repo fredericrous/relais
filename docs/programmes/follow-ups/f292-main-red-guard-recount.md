@@ -26,7 +26,7 @@ rose.
 
 ## Resolution
 
-gist: launches HELD on a red main fell from 9 of 35 to 2 of 339, so no sample read.
+gist: launches HELD on a red main fell from 9 of 35 to 2 of 339, so no sample read; the rollback condition is met by a false red, guard kept on.
 
 Counted 2027-01-02 by the agent, read-only. No relais run: the ledgers are
 outside the repository.
@@ -58,8 +58,8 @@ run. The plan's definition of red excludes a job with no step. Runs that ended
 on a failure or a timeout on this host are not a red main either.
 
 The plan's target was 0. It was missed by these two, both on the window's
-first day. The guard's first `main_red` event is dated 2026-12-20. The plan's other target, one repair ticket per red, was not part of
-this recount.
+first day. The guard's first `main_red` event is dated 2026-12-20. The plan's
+other target, one repair ticket per red, was not part of this recount.
 
 **The plan's rollback condition is met by the letter.** It is two false reds in
 14 days, a red then a green with no repair merged. `events.jsonl` shows
@@ -71,8 +71,8 @@ still holds the first attempt's failure. I did not find why it reads green for
 some minutes between the reds.
 
 decided-by: agent (ADR-0080): keep the guard on and fix the cache. The false
-red is one defect holding one repository with no commits, and the guard is what
-the recount above measures.
+red traces at least to one stale cached file and holds one repository with no
+commits. The reds on relais were not checked for false ones.
 
 Recipe: read `~/.local/state/relais/launches/<session>.launch.json`
 (`launched_at`, `slug`) and the `result` of `<session>.json`. Take the results
