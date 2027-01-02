@@ -160,7 +160,7 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// at all over a local or `ext::` transport.
 ///
 /// The fetch runs under a permit of the git gate (`super::super::gitgate`), held
-/// for the fetch process alone: [`common_dir`] runs git under its own
+/// for the fetch process and the lock sweep after it: [`common_dir`] runs git under its own
 /// permit, so it is never called while the fetch holds one.
 ///
 /// On a gate with a budget the backstop is at most what is left of it.
@@ -188,7 +188,12 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
                     ..failure
                 }
             }
-            _ => failure,
+            FetchFailureKind::TimedOut(_)
+            | FetchFailureKind::Interrupted
+            | FetchFailureKind::Git(_)
+            | FetchFailureKind::Process(_)
+            | FetchFailureKind::OutOfTime
+            | FetchFailureKind::CutShort(_) => failure,
         })
     };
     gate.run(walled, FetchFailure::is_out_of_files)
@@ -373,7 +378,8 @@ fn fetch_process(
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    let signalled = status.code().is_none() || (!status.success() && pending());
+    // A git that exited with a code removed its own locks.
+    let signalled = status.code().is_none();
     // Before the verdict, whose wait for git's stderr can return early.
     let (removed, stay) = match common {
         Some(git_dir) if signalled => fetch_locks::clear(git_dir, since),
