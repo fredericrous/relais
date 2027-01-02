@@ -25,6 +25,14 @@ foreground, fail detached.
 - `a_signal_stops_the_waiting_only_and_prints_the_rerun_line`
 - `an_interrupt_during_the_wait_for_the_starts_lock_exits_130` (the one above)
 
+Two more fail the same way, from the detached full run of secure-acorn (PR
+#1948) on ffb4a45a6b; both pass in the foreground:
+
+- `a_signal_while_catching_up_releases_the_claim_and_starts_nothing`
+  (`programme_launch`)
+- `a_sigint_stops_a_hung_gh_and_the_rerun_opens_the_pull_request`
+  (`programme_file_inbox`, the one named above as to be checked)
+
 ## Look at
 
 - `crates/relais/tests/programme_repos.rs`, the reset.
