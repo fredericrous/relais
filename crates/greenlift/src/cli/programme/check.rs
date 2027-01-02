@@ -285,7 +285,8 @@ pub(super) fn stderr_is_terminal() -> bool {
 /// [`PARALLEL`](greenlift_programme::programme::par::PARALLEL) at once, and names each failure on stderr, in
 /// repository order, before anything else is printed (SPEC §31). A
 /// failure leaves the last fetch to be read and never changes the exit code.
-/// A fetch the signal ended did not fail: only the locks it left are named.
+/// A fetch the signal ended did not fail: only its locks are spoken of, the
+/// ones the sweep removed or could not and the ones it left.
 /// Once a deferred signal is pending no fetch starts, and nothing more is
 /// read, so a failure is named without what is done instead.
 pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, repos: &[PathBuf]) {
@@ -325,6 +326,7 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     };
     let (mut out_of_files, mut cut, mut stopped) = (0, 0, 0);
     for (index, failure) in &failures {
+        say_swept(with_origin[*index], failure);
         if matches!(failure.kind, load::FetchFailureKind::Interrupted) {
             stopped += 1;
             say_locks_left(with_origin[*index], &failure.locks, "stopped");
@@ -356,6 +358,30 @@ pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, re
     }
     if !stopping && failures.len() > cut + stopped {
         crate::cli::ctx::say("greenlift: run with --no-fetch to skip fetching");
+    }
+}
+
+/// Says what the sweep of a signalled fetch's ref locks did in `repo`.
+fn say_swept(repo: &Path, failure: &load::FetchFailure) {
+    let removed = (failure.removed > 0).then(|| {
+        format!(
+            "removed {} ref lock(s) the stopped fetch left",
+            failure.removed
+        )
+    });
+    let stay = failure
+        .stay
+        .iter()
+        .map(|why| format!("a ref lock may stay: {why}"));
+    let hint = (!failure.stay.is_empty()).then(|| {
+        "if the next fetch fails with \"cannot lock ref\", remove the .lock file it names \
+         once no git runs there"
+            .to_string()
+    });
+    let lines: Vec<String> = removed.into_iter().chain(stay).chain(hint).collect();
+    let head = format!("greenlift: {}: ", repo.display());
+    for line in headed_lines(&head, &lines) {
+        crate::cli::ctx::say(line);
     }
 }
 

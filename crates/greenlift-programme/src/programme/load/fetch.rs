@@ -1,3 +1,4 @@
+use super::super::fetch_locks;
 use super::super::gitgate::Gate;
 use super::super::sections::prose_lines;
 use super::git_stdout;
@@ -44,12 +45,28 @@ impl std::fmt::Display for FetchFailureKind {
     }
 }
 
-/// A fetch that failed, and the lock files it left that were not there
-/// before it ran.
+/// A fetch that failed, the lock files it left that were not there before
+/// it ran, and what the sweep of a signalled git's ref locks did.
 #[derive(Debug)]
 pub struct FetchFailure {
     pub kind: FetchFailureKind,
     pub locks: Vec<PathBuf>,
+    /// How many ref locks the sweep removed.
+    pub removed: usize,
+    /// Why each ref lock the sweep could not remove may stay.
+    pub stay: Vec<String>,
+}
+
+impl From<FetchFailureKind> for FetchFailure {
+    /// A failure that left and swept nothing.
+    fn from(kind: FetchFailureKind) -> Self {
+        Self {
+            kind,
+            locks: Vec::new(),
+            removed: 0,
+            stay: Vec::new(),
+        }
+    }
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -120,8 +137,12 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// `git fetch --prune -q origin` in `repo`, bounded by `backstop`
-/// (SPEC §31; callers pass [`FETCH_BACKSTOP`]).
+/// `git fetch --no-auto-maintenance --prune -q origin` in `repo`, bounded by
+/// `backstop` (SPEC §31; callers pass [`FETCH_BACKSTOP`]).
+///
+/// A git that a signal ended may leave a ref lock, so the fetch's ref locks
+/// are then removed ([`fetch_locks::clear`]). Auto maintenance is off so that
+/// no descendant of git outlives it holding one.
 ///
 /// The child stays in greenlift's own process group, so a terminal Ctrl-C
 /// reaches git and its ssh, and git removes its own lock files; the
@@ -139,7 +160,7 @@ pub(in crate::programme) fn telling_line(stderr: &str) -> Option<String> {
 /// at all over a local or `ext::` transport.
 ///
 /// The fetch runs under a permit of the git gate (`super::super::gitgate`), held
-/// for the fetch process alone: [`common_dir`] runs git under its own
+/// for the fetch process and the lock sweep after it: [`common_dir`] runs git under its own
 /// permit, so it is never called while the fetch holds one.
 ///
 /// On a gate with a budget the backstop is at most what is left of it.
@@ -153,24 +174,34 @@ pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), 
         // Read once the permit is held: a lock another git took during the
         // wait is not this fetch's.
         locks_before = locks_of();
-        let allowed = gate.wall(backstop).ok_or(FetchFailureKind::OutOfTime)?;
-        match fetch_process(repo, allowed.limit, &|| interrupt::pending().is_some()) {
-            Err(FetchFailureKind::TimedOut(after)) if allowed.shortened => {
+        let allowed = gate
+            .wall(backstop)
+            .ok_or_else(|| FetchFailure::from(FetchFailureKind::OutOfTime))?;
+        let fetched = fetch_process(repo, common.as_deref(), allowed.limit, &|| {
+            interrupt::pending().is_some()
+        });
+        fetched.map_err(|failure| match failure.kind {
+            FetchFailureKind::TimedOut(after) if allowed.shortened => {
                 gate.cut();
-                Err(FetchFailureKind::CutShort(after))
+                FetchFailure {
+                    kind: FetchFailureKind::CutShort(after),
+                    ..failure
+                }
             }
-            fetched => fetched,
-        }
+            FetchFailureKind::TimedOut(_)
+            | FetchFailureKind::Interrupted
+            | FetchFailureKind::Git(_)
+            | FetchFailureKind::Process(_)
+            | FetchFailureKind::OutOfTime
+            | FetchFailureKind::CutShort(_) => failure,
+        })
     };
-    gate.run(
-        walled,
-        |kind| matches!(kind, FetchFailureKind::Process(e) if super::super::gitgate::is_out_of_files(e)),
-    )
-    .map_err(|kind| {
-        let mut locks = locks_of();
-        locks.retain(|lock| !locks_before.contains(lock));
-        FetchFailure { kind, locks }
-    })
+    gate.run(walled, FetchFailure::is_out_of_files)
+        .map_err(|failure| {
+            let mut locks = locks_of();
+            locks.retain(|lock| !locks_before.contains(lock));
+            FetchFailure { locks, ..failure }
+        })
 }
 
 /// A git in `repo` that talks to a remote, and fails rather than ask for a
@@ -276,25 +307,29 @@ fn stderr_text(
 }
 
 /// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
-/// Once `pending` answers that a signal came, none is started.
-pub(super) fn fetch_process(
+/// Once `pending` answers that a signal came, none is started. When a signal
+/// ended git, the ref locks under `common`, the common git directory, are
+/// removed, and the failure says what that did.
+fn fetch_process(
     repo: &Path,
+    common: Option<&Path>,
     backstop: Duration,
     pending: &dyn Fn() -> bool,
-) -> Result<(), FetchFailureKind> {
+) -> Result<(), FetchFailure> {
     use std::io::Read;
     // A second signal must not end this process while git still runs: it
     // cuts the grace short instead.
     let _reading = interrupt::reading();
     if pending() {
-        return Err(FetchFailureKind::Interrupted);
+        return Err(FetchFailureKind::Interrupted.into());
     }
     let mut command = remote_git(repo);
     command
-        .args(["fetch", "--prune", "-q", "origin"])
+        .args(["fetch", "--no-auto-maintenance", "--prune", "-q", "origin"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
+    let since = fetch_locks::since_now();
     let mut child = command.spawn().map_err(FetchFailureKind::Process)?;
     let stderr = child.stderr.take();
     // Drained on its own thread so a chatty git never blocks on the pipe;
@@ -318,7 +353,7 @@ pub(super) fn fetch_process(
             Err(e) => {
                 drop(child.kill()); // already gone: the wait below returns at once
                 drop(child.wait()); // reaped so no zombie outlives the error
-                return Err(FetchFailureKind::Process(e));
+                return Err(FetchFailureKind::Process(e).into());
             }
         }
         match asked {
@@ -343,13 +378,35 @@ pub(super) fn fetch_process(
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    // A git that exited with a code removed its own locks.
+    let signalled = status.code().is_none();
+    // Before the verdict, whose wait for git's stderr can return early.
+    let (removed, stay) = match common {
+        Some(git_dir) if signalled => fetch_locks::clear(git_dir, since),
+        _ => (0, Vec::new()),
+    };
     let asked = asked.map(|(why, _)| why);
+    outcome(status, asked, backstop, &said, pending).map_err(|kind| FetchFailure {
+        removed,
+        stay,
+        ..kind.into()
+    })
+}
+
+/// What a reaped fetch that ended with `status` answers.
+fn outcome(
+    status: ExitStatus,
+    asked: Option<Asked>,
+    backstop: Duration,
+    said: &Receiver<String>,
+    pending: &dyn Fn() -> bool,
+) -> Result<(), FetchFailureKind> {
     match classify(asked, status, pending()) {
         Verdict::Fetched => Ok(()),
         Verdict::TimedOut => Err(FetchFailureKind::TimedOut(backstop)),
         Verdict::Interrupted => Err(FetchFailureKind::Interrupted),
         Verdict::Failed => {
-            let text = stderr_text(&said, asked, pending)?;
+            let text = stderr_text(said, asked, pending)?;
             Err(FetchFailureKind::Git(
                 text.as_deref()
                     .and_then(telling_line)
@@ -409,13 +466,147 @@ mod tests {
     fn a_pending_signal_starts_no_fetch() {
         let fetched = fetch_process(
             Path::new("/no/such/repository"),
+            None,
             Duration::from_secs(1),
             &|| true,
         );
         assert!(
-            matches!(fetched, Err(FetchFailureKind::Interrupted)),
+            matches!(
+                fetched,
+                Err(FetchFailure {
+                    kind: FetchFailureKind::Interrupted,
+                    ..
+                })
+            ),
             "{fetched:?}"
         );
+    }
+
+    #[cfg(unix)]
+    fn git(dir: &Path, args: &[&str]) {
+        let out = greenlift_core::git::git_command(dir)
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    fn commit(repo: &Path, message: &str) {
+        git(repo, &["commit", "-q", "--allow-empty", "-m", message]);
+    }
+
+    /// A clone of a local origin that has a commit to fetch, and whose first
+    /// `reference-transaction` hook at `state` creates an empty
+    /// `refs/remotes/origin/<lock>` git does not know of, then runs `then`.
+    #[cfg(unix)]
+    struct Hooked {
+        scratch: greenlift_core::test_support::TempDir,
+    }
+
+    #[cfg(unix)]
+    impl Hooked {
+        fn new(name: &str, state: &str, lock: &str, then: &str) -> Self {
+            let scratch = greenlift_core::test_support::short_temp_dir(name);
+            let upstream = scratch.join("upstream");
+            std::fs::create_dir_all(&upstream).expect("dir");
+            git(&upstream, &["init", "-q", "-b", "main"]);
+            commit(&upstream, "init");
+            git(&scratch, &["clone", "-q", "upstream", "local"]);
+            commit(&upstream, "before the first fetch");
+            let hooks = scratch.join("hooks");
+            std::fs::create_dir_all(&hooks).expect("dir");
+            let fired = scratch.join("fired");
+            let lock = scratch.join("local/.git/refs/remotes/origin").join(lock);
+            greenlift_core::test_support::shell_script(
+                &hooks.join("reference-transaction"),
+                &format!(
+                    "[ \"$1\" = {state} ] || exit 0\n\
+                     mkdir '{}' 2>/dev/null || exit 0\n\
+                     : > '{}'\n\
+                     {then}",
+                    fired.display(),
+                    lock.display()
+                ),
+            );
+            git(
+                &scratch.join("local"),
+                &["config", "core.hooksPath", hooks.to_str().expect("utf8")],
+            );
+            Self { scratch }
+        }
+
+        fn fetch(&self) -> Result<(), FetchFailure> {
+            fetch_origin(
+                &Gate::new(4),
+                &self.scratch.join("local"),
+                Duration::from_secs(30),
+            )
+        }
+
+        fn locks(&self) -> Vec<PathBuf> {
+            locks_under(&self.scratch.join("local/.git"))
+        }
+    }
+
+    #[cfg(unix)]
+    fn a_signal_in_the_ref_writes_leaves_no_lock(signal: &str) {
+        let hooked = Hooked::new(
+            &format!("fetch-{signal}"),
+            "committed",
+            "main.lock",
+            &format!("kill -{signal} $PPID"),
+        );
+        let failure = hooked.fetch().expect_err("git is signalled");
+        assert!(
+            matches!(failure.kind, FetchFailureKind::Git(_)),
+            "{failure}"
+        );
+        assert_eq!(failure.locks, Vec::<PathBuf>::new(), "{failure}");
+        assert_eq!((failure.removed, failure.stay), (1, Vec::new()));
+        assert_eq!(hooked.locks(), Vec::<PathBuf>::new());
+        commit(&hooked.scratch.join("upstream"), "before the second fetch");
+        hooked.fetch().expect("the next fetch succeeds");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_sigint_ends_in_its_ref_writes_leaves_no_lock() {
+        a_signal_in_the_ref_writes_leaves_no_lock("INT");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_sigterm_ends_in_its_ref_writes_leaves_no_lock() {
+        a_signal_in_the_ref_writes_leaves_no_lock("TERM");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_exits_with_a_code_keeps_its_locks() {
+        let hooked = Hooked::new("fetch-coded", "prepared", "x.lock", "exit 1");
+        let failure = hooked.fetch().expect_err("the hook refuses the update");
+        assert!(
+            matches!(failure.kind, FetchFailureKind::Git(_)),
+            "{failure}"
+        );
+        assert_eq!((failure.removed, &failure.stay), (0, &Vec::new()));
+        let left = hooked.locks();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].ends_with("refs/remotes/origin/x.lock"), "{left:?}");
+        assert_eq!(failure.locks.len(), 1, "{failure}");
+        assert!(failure.locks[0].ends_with("refs/remotes/origin/x.lock"));
     }
 
     #[test]
