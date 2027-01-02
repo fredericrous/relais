@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/decent-nettle-the-lock-sweep-does-not-clear-reftable-and-shall
 repos: [relais]
 adrs: []
@@ -104,4 +104,16 @@ Observed on 2027-01-01, on the tree rebased onto d190c75575:
   change they failed with `cannot lock references` and
   `shallow.lock': File exists`.
 
+Observed on 2027-01-02, rebased onto bdd038559d, after the review fixes:
+clippy with `-D warnings` and `cargo fmt --all --check` exit 0; the
+`stranded::repository` unit tests and `programme_stranded` pass. The real-git
+check was not repeated: the sweep code is unchanged since it ran.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=1d4af44609a5 -->
+
+## Implementation review
+
+- implementation-review: approve-with-changes twice; note and hint fixed; deliberate: no `## Features` section, Phase 1 names the file. 139k, 57s.
+- backend: approve (delta); deliberate: shared sweep gap stated, not widened. 95k, 64s.
+- lang:rust: approve-with-changes (delta); `set -e` fixed; deliberate: `reap`'s test stub, outside this change. 78k, 49s.
+- unix: approve (delta); hint fixed. 71k, 24s.
