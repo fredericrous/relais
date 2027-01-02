@@ -91,8 +91,8 @@ edited in place; no paragraph is rewritten.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes, Delta approve-with-changes (91k+33k). Fixed: results, status, notes, commas.
-- lang:rust: approve-with-changes, Delta approve-with-changes (45k+19k). Fixed: three spliced sentences, two commas.
+- implementation-review: approve-with-changes, two Deltas, last approve (91k+33k+30k). Fixed: results, status, notes, commas.
+- lang:rust: approve-with-changes, two Deltas, last approve (45k+19k+18k). Fixed: three spliced sentences, two commas.
 
 ## Full reviews (reference)
 
