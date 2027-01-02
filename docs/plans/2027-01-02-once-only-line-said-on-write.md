@@ -99,6 +99,7 @@ as said; the case handled is the reader that went away (EPIPE).
   counts as said is never seen; the cost is one repeated attempt a tick while
   the reader is gone. decided-by: agent (ADR-0080)
 - 2027-01-02 — held before the pull request: relais run run-664127d3066f4-1266c ended `budget_exhausted` in verification (`plugin-test` stamp). The branch holds the work; left: pull request, merge, the ticket's Resolution.
+- 2027-01-02 — resumed: `sh scripts/plugin-test.sh` passes (682 of 682) and the change does not touch `claude-plugin/`; the ticket's tests pass on the rebased tree.
 - 2027-01-02 — marks shared with a durable record keep today's behaviour,
   because the line is on record there. decided-by: agent (ADR-0080)
 
