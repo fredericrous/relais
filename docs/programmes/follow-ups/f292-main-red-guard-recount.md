@@ -29,5 +29,3 @@ rose.
 Not started. Due 2027-01-02.
 
 ## Handoff
-
-held: waits on blue-factory t98 (does the harness-change cause measure belong to G2)

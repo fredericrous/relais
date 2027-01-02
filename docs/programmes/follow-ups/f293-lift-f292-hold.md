@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2027-01-02"
@@ -19,3 +19,11 @@ blue-factory t98 closed on 2026-12-21 (PR #126) with option A: the harness-chang
 ## Answer looks like
 
 f292 has no `held:` line any more, and nothing else in the file changes. `relais programme` no longer reports f292 as held. Docs only; no code changes.
+
+## Resolution
+
+gist: f292's `held:` line is removed; blue-factory t98 had closed (PR #126).
+
+Removed the `held: waits on blue-factory t98 ...` line from
+`f292-main-red-guard-recount.md`. Its `## Handoff` heading stays, now empty,
+and its due date is unchanged.
