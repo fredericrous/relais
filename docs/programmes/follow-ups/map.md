@@ -579,6 +579,9 @@ continued on the existing `prog/` branches.
 
 2027-01-01: folded long-flame (PR #1897, merged as 2330790aff; the ticket on origin/main reads closed). `test (macos-15-intel)` was already repaired by #1794, so no code changed. Filed violet-bluff (`a_second_ctrl_c_ends_the_wait_for_a_killed_read_s_output` failed on the macOS Intel job at 89a07c990 and passed at ecf282c161, `afk`). The two other Intel reds named in the answer, `a_pending_key_with_no_process_is_retried_once` and `a_probe_answers_on_a_listener_and_fails_on_a_closed_port`, are glib-mango and merry-seal (open), reused rather than refiled. Nothing in Not yet specified or Out of scope changed.
 
+
+2027-01-02: folded f292 (PR #1939, merged as f9df4901fa; the ticket on origin/main reads closed). The main-red recount found no rise, so no sample read. The plan's rollback condition is met on garage-operator; the guard stays on and the jobs cache is to be fixed. Filed rare-eagle (main-red guard caches a run's jobs by run id, `afk`) and speedy-hill (check relais's main-red reports for false reds, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.

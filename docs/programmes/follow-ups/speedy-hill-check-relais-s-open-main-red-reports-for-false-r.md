@@ -9,12 +9,17 @@ repos = ["relais"]
 
 ## Question
 
-The f292 recount read the main-red guard's reds on `garage-operator` and found
-one false red, but did not check the reds on relais for false ones. Read each
-open `main_red` report on relais and each red job it names, and decide whether
-the red is real (a failing job on the default branch, not a stale cached result
-or a re-run that passed). Record the count of real and false reds, and for each
-false one, name the cause.
+The f292 recount found the rollback condition already met on `garage-operator`
+(two false reds in 14 days, with six green/red flips), with at least one false
+red traced to a stale cached file. The guard was kept on. It did not check the
+reds on relais for false ones.
+
+Read every relais `main_red` event in the window 2026-12-19 to 2027-01-02,
+open or closed, and the matching `main_green` lines, and each red job it names.
+Decide whether each red is real or false. The plan
+(`docs/plans/2026-12-18-main-red-guard.md`) defines a false red as a red
+followed by a green with no repair merged. Record the count of real and false
+reds, and for each false one, name the cause.
 
 This measures the main-red guard's false-red rate on relais. It feeds the
 rollback condition of `docs/plans/2026-12-18-main-red-guard.md`.
@@ -23,7 +28,7 @@ Source: the fold of f292 (`docs/programmes/follow-ups/f292-main-red-guard-recoun
 
 ## Look at
 
-- `<state>/orchestrator/events.jsonl`: the `main_red` and `main_red_stuck` lines for relais since 2026-12-19.
+- `<state>/orchestrator/events.jsonl`: the `main_red`, `main_green` and `main_red_stuck` lines for relais since 2026-12-19.
 - The relais CI runs named in those lines, through `gh run view`.
 - `docs/plans/2026-12-18-main-red-guard.md`: the rollback condition.
 
