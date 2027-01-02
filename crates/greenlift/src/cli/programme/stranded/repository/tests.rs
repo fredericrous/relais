@@ -394,6 +394,311 @@ fn old_lock(path: &std::path::Path) {
         .expect("backdated");
 }
 
+/// A file at `path`, its directories made.
+fn touch(path: &Path) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+    std::fs::write(path, "").expect("file");
+}
+
+/// A file at `path` last modified an hour before `since`.
+fn touch_before(path: &Path, since: std::time::SystemTime) {
+    touch(path);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("open")
+        .set_modified(since - Duration::from_secs(3600))
+        .expect("backdated");
+}
+
+/// A `since` that every file a test writes afterwards is newer than.
+fn a_minute_ago() -> std::time::SystemTime {
+    std::time::SystemTime::now() - Duration::from_secs(60)
+}
+
+#[test]
+fn the_sweep_removes_a_nested_tag_lock_and_only_fresh_locks() {
+    let git_dir = greenlift_core::test_support::short_temp_dir("sweep-tags");
+    let since = a_minute_ago();
+    let lock = git_dir.join("refs/tags/release/v1.lock");
+    let reference = git_dir.join("refs/tags/release/v0");
+    let old = git_dir.join("refs/tags/release/old.lock");
+    touch(&lock);
+    touch(&reference);
+    touch_before(&old, since);
+    let swept = clear_fetch_locks(&git_dir, since, Effects::Write, std::time::Instant::now);
+    assert_eq!(swept, (1, Vec::new()));
+    assert!(!lock.exists());
+    assert!(reference.exists());
+    assert!(old.exists());
+}
+
+#[test]
+fn the_sweep_removes_the_packed_refs_lock_and_new_file() {
+    let git_dir = greenlift_core::test_support::short_temp_dir("sweep-packed");
+    let since = a_minute_ago();
+    let lock = git_dir.join("packed-refs.lock");
+    let new = git_dir.join("packed-refs.new");
+    let old = git_dir.join("refs/remotes/origin/old.lock");
+    touch(&lock);
+    touch(&new);
+    touch_before(&old, since);
+    let swept = clear_fetch_locks(&git_dir, since, Effects::Write, std::time::Instant::now);
+    assert_eq!(swept, (2, Vec::new()));
+    assert!(!lock.exists());
+    assert!(!new.exists());
+    assert!(old.exists());
+}
+
+#[test]
+fn a_ref_directory_that_cannot_be_read_is_a_failure_and_the_rest_is_swept() {
+    let git_dir = greenlift_core::test_support::short_temp_dir("sweep-unreadable");
+    let since = a_minute_ago();
+    let tags = git_dir.join("refs/tags");
+    let lock = git_dir.join("refs/remotes/origin/main.lock");
+    // A file where the directory belongs.
+    touch(&tags);
+    touch(&lock);
+    let (removed, failures) =
+        clear_fetch_locks(&git_dir, since, Effects::Write, std::time::Instant::now);
+    assert_eq!(removed, 1, "{failures:?}");
+    assert!(!lock.exists());
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].starts_with(&format!("{}: ", tags.display())),
+        "{failures:?}"
+    );
+}
+
+/// A clock that answers one instant for its first `calls` reads, then that
+/// instant plus `later`.
+fn clock_jumping_after(calls: usize, later: Duration) -> impl FnMut() -> std::time::Instant {
+    let start = std::time::Instant::now();
+    let mut read = 0;
+    move || {
+        read += 1;
+        if read <= calls {
+            start
+        } else {
+            start + later
+        }
+    }
+}
+
+const AT_THE_WALL: Duration = Duration::from_secs(5);
+const WITHIN_THE_WALL: Duration = Duration::from_millis(4999);
+const SEARCH_RAN_OUT: &str = "the search for locks ran out of time";
+const REMOVAL_RAN_OUT: &str = "the removal of locks ran out of time";
+
+#[test]
+fn a_search_past_its_wall_at_a_directory_is_said() {
+    // No ref directory on disk: only the check before a directory can tell.
+    let git_dir = greenlift_core::test_support::short_temp_dir("sweep-wall-dir");
+    let since = a_minute_ago();
+    let swept = clear_fetch_locks(
+        &git_dir,
+        since,
+        Effects::Write,
+        clock_jumping_after(1, AT_THE_WALL),
+    );
+    assert_eq!(swept, (0, vec![SEARCH_RAN_OUT.to_string()]));
+    let swept = clear_fetch_locks(
+        &git_dir,
+        since,
+        Effects::Write,
+        clock_jumping_after(1, WITHIN_THE_WALL),
+    );
+    assert_eq!(swept, (0, Vec::new()));
+}
+
+#[test]
+fn a_search_past_its_wall_at_an_entry_keeps_what_it_did_not_reach() {
+    let git_dir = greenlift_core::test_support::short_temp_dir("sweep-wall-entry");
+    let since = a_minute_ago();
+    let locks = [
+        git_dir.join("refs/tags/a.lock"),
+        git_dir.join("refs/tags/b.lock"),
+    ];
+    let left = || locks.iter().filter(|lock| lock.exists()).count();
+    locks.iter().for_each(|lock| touch(lock));
+    // The deadline, the absent `reftable`, `refs/tags` and its first entry are
+    // within the wall.
+    let swept = clear_fetch_locks(
+        &git_dir,
+        since,
+        Effects::Write,
+        clock_jumping_after(4, AT_THE_WALL),
+    );
+    assert_eq!(swept, (1, vec![SEARCH_RAN_OUT.to_string()]));
+    assert_eq!(left(), 1);
+    locks.iter().for_each(|lock| touch(lock));
+    let swept = clear_fetch_locks(
+        &git_dir,
+        since,
+        Effects::Write,
+        clock_jumping_after(4, WITHIN_THE_WALL),
+    );
+    assert_eq!(swept, (2, Vec::new()));
+    assert_eq!(left(), 0);
+}
+
+#[test]
+fn a_removal_past_its_wall_keeps_the_files_left() {
+    let git_dir = greenlift_core::test_support::short_temp_dir("sweep-wall-file");
+    let since = a_minute_ago();
+    let lock = git_dir.join("packed-refs.lock");
+    let new = git_dir.join("packed-refs.new");
+    touch(&lock);
+    touch(&new);
+    // Two deadlines, three absent directories, the absent `shallow.lock` and
+    // `packed-refs.lock` are within the wall.
+    let swept = clear_fetch_locks(
+        &git_dir,
+        since,
+        Effects::Write,
+        clock_jumping_after(7, AT_THE_WALL),
+    );
+    assert_eq!(swept, (1, vec![REMOVAL_RAN_OUT.to_string()]));
+    assert!(!lock.exists());
+    assert!(new.exists());
+    touch(&lock);
+    let swept = clear_fetch_locks(
+        &git_dir,
+        since,
+        Effects::Write,
+        clock_jumping_after(7, WITHIN_THE_WALL),
+    );
+    assert_eq!(swept, (2, Vec::new()));
+    assert!(!lock.exists());
+    assert!(!new.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_sweep_does_not_follow_a_symlinked_ref_directory() {
+    let scratch = greenlift_core::test_support::short_temp_dir("sweep-symlink");
+    let since = a_minute_ago();
+    let git_dir = scratch.join("git");
+    let outside = scratch.join("outside");
+    let foreign = outside.join("foreign.lock");
+    let link = git_dir.join("refs/tags/outside");
+    let beside = git_dir.join("refs/tags/v1.lock");
+    touch(&foreign);
+    touch(&beside);
+    std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+    let swept = clear_fetch_locks(&git_dir, since, Effects::Write, std::time::Instant::now);
+    assert_eq!(swept, (1, Vec::new()));
+    assert!(foreign.exists());
+    assert!(!beside.exists());
+    assert!(std::fs::symlink_metadata(&link).expect("link").is_symlink());
+}
+
+/// `common_git_dir` inherits the environment, so under `GIT_DIR` or
+/// `GIT_COMMON_DIR` the test `name` runs again in a child without them: `true`
+/// when it did, and the caller has nothing left to do.
+#[cfg(unix)]
+fn reran_without_git_dir(name: &str) -> bool {
+    let inherited = ["GIT_DIR", "GIT_COMMON_DIR"];
+    if inherited
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+    {
+        return false;
+    }
+    let (_, module) = module_path!().split_once("::").expect("crate");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command.args([&format!("{module}::{name}"), "--exact"]);
+    for variable in inherited {
+        command.env_remove(variable);
+    }
+    let out = command.output().expect("child test");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains(" 1 passed;"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
+/// A fixture's git: no inherited repository, no configuration of the host.
+#[cfg(unix)]
+fn git(dir: &Path, args: &[&str]) {
+    let out = greenlift_core::git::git_command(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// [`fetch_board`] in `dir`, its command a shell that takes `lock` and then
+/// runs `ending`.
+#[cfg(unix)]
+fn fetch_that_takes(dir: &Path, lock: &Path, ending: &str) -> CommandError {
+    let script = format!("touch \"$1\"; {ending}");
+    let lock = lock.display().to_string();
+    fetch_board(
+        &context(),
+        &Selected {
+            dir: dir.to_path_buf(),
+            ..selected()
+        },
+        ("/bin/sh", &["-c", &script, "sh", &lock]),
+        Duration::from_secs(60),
+    )
+    .expect_err("the stub fails")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_git_ended_itself_is_not_swept() {
+    if reran_without_git_dir("a_fetch_git_ended_itself_is_not_swept") {
+        return;
+    }
+    let repo = greenlift_core::test_support::short_temp_dir("board-fetch-exit");
+    git(&repo, &["init", "-q"]);
+    let lock = repo.join(".git/refs/remotes/origin/chore.lock");
+    std::fs::create_dir_all(lock.parent().expect("parent")).expect("refs");
+    let error = fetch_that_takes(&repo, &lock, "exit 1");
+    assert!(
+        matches!(error.end, CommandEnd::Exit { code: 1, .. }),
+        "{error}"
+    );
+    assert!(lock.exists());
+    // The control: the same lock goes when the fetch is killed.
+    let error = fetch_that_takes(&repo, &lock, "kill -9 $$");
+    assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
+    assert!(!lock.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fetch_killed_in_a_linked_worktree_loses_the_lock_of_the_main_repository() {
+    if reran_without_git_dir(
+        "a_fetch_killed_in_a_linked_worktree_loses_the_lock_of_the_main_repository",
+    ) {
+        return;
+    }
+    let scratch = greenlift_core::test_support::short_temp_dir("board-fetch-linked");
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(&repo).expect("dir");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&repo, &["worktree", "add", "-q", "../linked"]);
+    let lock = repo.join(".git/refs/remotes/origin/chore.lock");
+    std::fs::create_dir_all(lock.parent().expect("parent")).expect("refs");
+    let error = fetch_that_takes(&scratch.join("linked"), &lock, "kill -9 $$");
+    assert!(matches!(error.end, CommandEnd::NotRun(_)), "{error}");
+    assert!(!lock.exists());
+}
+
 /// `fetch_board` of `program` in `repo`, under `effects`.
 #[cfg(unix)]
 fn fetch_in(
@@ -455,6 +760,9 @@ fn fetch_past_its_wall(
 #[cfg(unix)]
 #[test]
 fn a_fetch_past_its_wall_leaves_no_ref_lock() {
+    if reran_without_git_dir("a_fetch_past_its_wall_leaves_no_ref_lock") {
+        return;
+    }
     let (scratch, repo) = scratch_repo("board-fetch-wall");
     let locks = repo.join(".git/refs/remotes/origin");
     std::fs::create_dir_all(&locks).expect("refs");
@@ -473,6 +781,9 @@ fn a_fetch_past_its_wall_leaves_no_ref_lock() {
 #[cfg(unix)]
 #[test]
 fn a_fetch_past_its_wall_leaves_no_reftable_lock() {
+    if reran_without_git_dir("a_fetch_past_its_wall_leaves_no_reftable_lock") {
+        return;
+    }
     let (scratch, repo) = scratch_repo("board-fetch-reftable");
     let reftable = repo.join(".git/reftable");
     std::fs::create_dir_all(&reftable).expect("reftable");
@@ -486,6 +797,9 @@ fn a_fetch_past_its_wall_leaves_no_reftable_lock() {
 #[cfg(unix)]
 #[test]
 fn a_fetch_past_its_wall_leaves_no_shallow_lock() {
+    if reran_without_git_dir("a_fetch_past_its_wall_leaves_no_shallow_lock") {
+        return;
+    }
     let (scratch, repo) = scratch_repo("board-fetch-shallow");
     let lock = repo.join(".git/shallow.lock");
     fetch_past_its_wall(&scratch, &repo, Effects::DryRun, &[&lock]);
@@ -495,6 +809,9 @@ fn a_fetch_past_its_wall_leaves_no_shallow_lock() {
 #[cfg(unix)]
 #[test]
 fn a_shallow_lock_from_before_the_fetch_stays() {
+    if reran_without_git_dir("a_shallow_lock_from_before_the_fetch_stays") {
+        return;
+    }
     let (scratch, repo) = scratch_repo("board-fetch-old-shallow");
     let lock = repo.join(".git/shallow.lock");
     old_lock(&lock);
@@ -515,6 +832,9 @@ fn packed_refs_files_that_stay(name: &str, effects: Effects) -> [bool; 2] {
 #[cfg(unix)]
 #[test]
 fn a_pruning_fetch_past_its_wall_leaves_no_packed_refs_file() {
+    if reran_without_git_dir("a_pruning_fetch_past_its_wall_leaves_no_packed_refs_file") {
+        return;
+    }
     let stay = packed_refs_files_that_stay("board-fetch-packed", Effects::Write);
     assert_eq!(stay, [false, false]);
 }
@@ -522,6 +842,9 @@ fn a_pruning_fetch_past_its_wall_leaves_no_packed_refs_file() {
 #[cfg(unix)]
 #[test]
 fn a_dry_run_fetch_past_its_wall_leaves_the_packed_refs_files() {
+    if reran_without_git_dir("a_dry_run_fetch_past_its_wall_leaves_the_packed_refs_files") {
+        return;
+    }
     let stay = packed_refs_files_that_stay("board-fetch-packed-dry", Effects::DryRun);
     assert_eq!(stay, [true, true]);
 }
@@ -529,6 +852,9 @@ fn a_dry_run_fetch_past_its_wall_leaves_the_packed_refs_files() {
 #[cfg(unix)]
 #[test]
 fn a_fetch_that_cannot_be_spawned_sweeps_nothing() {
+    if reran_without_git_dir("a_fetch_that_cannot_be_spawned_sweeps_nothing") {
+        return;
+    }
     let (scratch, repo) = scratch_repo("board-fetch-unstarted");
     let git_dir = repo.join(".git");
     std::fs::create_dir_all(git_dir.join("refs/remotes/origin")).expect("refs");

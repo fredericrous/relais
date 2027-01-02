@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/limber-cork-the-board-fetch-lock-sweep-lacks-tests-for-tags
 repos: [relais]
 adrs: []
@@ -54,7 +54,7 @@ Unchanged. `stranded` prints and removes what it did before.
 
 ## Phases
 
-- [ ] Phase 1 — clock seam and tests:
+- [x] Phase 1 — clock seam and tests:
   `crates/greenlift/src/cli/programme/stranded/repository.rs`,
   `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`,
   `crates/greenlift/tests/programme_stranded.rs`
@@ -115,6 +115,12 @@ Unchanged. `stranded` prints and removes what it did before.
   lock" is read as "the sweep does not run then", which is the code's rule; a
   stubbed sweep would also leave the lock, hence T3's control.
 
+- 2027-01-02 — rebased on main, which had since added the `effects`
+  argument, the `reftable` and `shallow.lock` sweeps, new warning wording and
+  its own fetch tests: the clock is `clear_fetch_locks`'s fourth argument, the
+  T5 call counts include the third ref directory, and main's fetch tests that
+  reach `common_git_dir` re-run without `GIT_DIR` as T3 and T4 do.
+
 ## Verification
 
 Phase 1:
@@ -134,5 +140,11 @@ Phase 1:
 - Mutation: the `read_dir` error arm made a bare `continue` → T7 fails.
 
 ## Outcome
+
+Verified 2027-01-02 on the rebased tree: 31 `stranded::repository` unit tests
+and 30 `programme_stranded` tests pass; with `GIT_DIR` set to a scratch
+repository the unit tests pass and its lock stays; each mutation (stubbed
+sweep, each deadline check, the `.lock` filter, the silent `read_dir` arm, the
+unknown-git-dir warning) turns a test red.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=dd7cb6457e1d -->
