@@ -10,7 +10,7 @@ plan-id: p-01MBA283EQP7Y59DEQQZ14BZ6S
 
 ## Review panel
 
-📍 relais · 1 phase · 600 words · next: implement Phase 1. Panel: backend (sonnet-5-6).
+📍 relais · 1 phase · 600 words · next: verify and land (held). Panel: backend (sonnet-5-6).
 **Verdicts:** 1 approve-with-changes; 3 carried; words 436 → 600 (×1.38).👉 **Decide:** none — the programme covers it (growth past ×1.25 is review fixes; ADR-0080).
 **Changed by review:** failures printed from `fetch_all`; `--no-auto-maintenance`; exit-code test.
 Counts: lang:rust, tui, unix in rounds 1–2; codex ran. 📄 Full reviews: `2027-01-02-load-fetch-clears-its-lock.reviews.md`
@@ -89,5 +89,27 @@ nothing, as today.
 - The drive's up-front-fetch test also creates `refs/remotes/origin/x.lock`: exit 130, that file
   gone, the `removed 1` line said, `refs/held.lock` (outside the swept roots) still named.
 - `cargo test -p greenlift-programme -p greenlift` passes.
+
+## Implementation review
+
+- implementation-review: rework (2 blocking: coded-exit sweep, `_` arm; 1 SPEC) fixed; delta approve-with-changes, 120k+53k.
+- backend: approve-with-changes, delta approve. lang:rust: approve-with-changes, delta approve. unix: delta approve-with-changes.
+- deliberate: `try_wait` branch unswept (carried); no test reaches "may stay" lines; silent sweep (plan panel).
+- deliberate: wording, after the Delta: the change note names `list`, `check`, `waits`; `show`, `frontier`, `graph`, `claim`, `next` fetch the same way.
+
+## Handoff
+
+2027-01-02. Code is on the branch; Phase 1 still lacks the ticket's Resolution, and no PR is open.
+Held: relais run `run-6640ccaf7d6eb-12cb1` ended `blocked (baseline_unrunnable)`: the base checks
+passed the 1800 s wall on a loaded host. Its `plugin-test` had 1395 passed, 1 failed
+(`ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`, which passes alone).
+
+Observed so far:
+- `cargo test -p greenlift-programme --lib load::`: 82 passed (SIGINT, SIGTERM and coded exit).
+- drive up-front-fetch test: 1 passed.
+- The full `cargo test -p greenlift-programme -p greenlift` was not run in full by this session.
+
+Next: run the full checks, write the Resolution (board: spicy-jar #1887; step and reap:
+`bbd72a98bf`; load: this branch), close the ticket, open the PR.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=2f03bd3bbd3b -->
