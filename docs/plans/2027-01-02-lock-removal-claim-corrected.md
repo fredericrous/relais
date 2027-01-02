@@ -83,6 +83,7 @@ edited in place; no paragraph is rewritten.
 - "ref writes" count: all ten files listed; 2 each in `repository.rs` and the feature file, 1 in the others.
 - `.rs` diff: 0 non-comment lines. `cargo fmt --check` and `relais programme check` exit 0.
 - `cargo doc` (three packages) exit 0, with private-link and unresolved-link warnings in `greenlift`, `-core` and `-programme`.
+- After the comment rewraps: same count, `cargo fmt --check` and `cargo doc` (three packages) exit 0.
 - `curly-yarn` was not on `origin/main` at the check (2027-01-02); recount after it lands.
 - relais `run-6640ce1a8d17d-5e2a` ended `budget_exhausted` in `pre-commit-cargo-test`. Relaunched session: rebased on `9b8af46275`, count, `.rs` diff, `cargo fmt --check` and `relais programme check` repeated with the same results; no successor run. Project mode `rnd` runs no test gate before the push.
 
@@ -90,8 +91,8 @@ edited in place; no paragraph is rewritten.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes (90k, 32 s). Fixed: results recorded. the ticket was closed after the relaunch.
-- lang:rust: approve (39k, 19 s). deliberate: wording; "(it removes none)" repeats "no chance" in `fetch_board`.
+- implementation-review: approve-with-changes, Delta approve-with-changes (91k+33k). Fixed: results, status, notes, commas.
+- lang:rust: approve-with-changes, Delta approve-with-changes (45k+19k). Fixed: three spliced sentences, two commas.
 
 ## Full reviews (reference)
 
