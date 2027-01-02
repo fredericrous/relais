@@ -861,12 +861,16 @@ fn skip_summary(state_dir: &Path, dead: &[Dead], stop: Option<&Stop>) {
         return;
     }
     if let (Some(stop), false) = (stop, held.is_empty()) {
-        crate::cli::ctx::say(format_args!(
+        let said = crate::cli::ctx::try_say(format_args!(
             "skipped {} dead driver(s): orchestrator stopped ({}); {}",
             held.len(),
             stop.source.word(),
             stop.hint()
         ));
+        // Lost: the file stays as it was, so the next tick says the line.
+        if !said {
+            return;
+        }
     }
     // A marker that cannot be written only repeats the line next tick: say so.
     let written = greenlift_programme::programme::orchestrator::ensure_dir(state_dir)

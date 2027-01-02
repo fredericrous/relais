@@ -90,6 +90,9 @@ pub(crate) struct Fleet {
     stop: fn(u32) -> Result<(), SignalError>,
     #[cfg(test)]
     said: RefCell<Vec<String>>,
+    /// Makes `say` report a failed write: a unit test cannot close stderr.
+    #[cfg(test)]
+    stderr_lost: Cell<bool>,
     /// Holding it keeps every shared call from answering.
     #[cfg(test)]
     stall: Arc<std::sync::Mutex<()>>,
@@ -109,6 +112,8 @@ impl Fleet {
             stop: greenlift_core::procs::terminate,
             #[cfg(test)]
             said: RefCell::new(Vec::new()),
+            #[cfg(test)]
+            stderr_lost: Cell::new(false),
             #[cfg(test)]
             stall: Arc::default(),
         }
@@ -218,17 +223,23 @@ impl Fleet {
         self.cluster_starts.set(self.cluster_starts.get() + 1);
     }
 
-    pub(super) fn say(&self, line: String) {
-        crate::cli::ctx::say(&line);
+    /// True when the line was written.
+    pub(super) fn say(&self, line: String) -> bool {
+        let written = crate::cli::ctx::try_say(&line);
+        #[cfg(test)]
+        let written = written && !self.stderr_lost.get();
         #[cfg(test)]
         self.said.borrow_mut().push(line);
+        written
     }
 
-    /// Says `text` under the drive's head.
-    fn say_drive(&self, text: &str) {
+    /// Says `text` under the drive's head; true when every line was written.
+    fn say_drive(&self, text: &str) -> bool {
+        let mut written = true;
         for line in pass::drive_lines(text) {
-            self.say(line);
+            written &= self.say(line);
         }
+        written
     }
 
     /// Says `text` as a warning of the drive.
@@ -627,9 +638,10 @@ impl Pass<'_> {
             None => return ClaimAfter::Release,
         };
         match finished {
-            Finished::Cleared => self
-                .fleet
-                .say(super::super::hold::taken_over_line(slug, id, &from)),
+            Finished::Cleared => {
+                self.fleet
+                    .say(super::super::hold::taken_over_line(slug, id, &from));
+            }
             // The row read back is stale: as for a third session, nothing.
             Finished::Stale => {}
             Finished::Refused(error) => {
@@ -1180,13 +1192,15 @@ impl Pass<'_> {
                  {branch} may stay unpushed"
             ),
         };
-        self.fleet
+        let written = self
+            .fleet
             .say_drive(&format!("{verb} {session}{end}: {id} is on {on}; {left}"));
         if let Some(error) = unread {
             self.warn(format!("could not read {}: {error}", marker.display()));
             return;
         }
-        if self.dry_run {
+        // A lost line leaves no marker, so that the next pass says it.
+        if self.dry_run || !written {
             return;
         }
         // Written whole or not at all, as the fence marker is.
@@ -1270,8 +1284,12 @@ impl Pass<'_> {
                 if std::fs::read_to_string(&markers[0]).is_ok_and(|seen| seen == mark) {
                     return;
                 }
-                self.fleet.say_drive(&notice);
-                self.fleet.say(step);
+                let noticed = self.fleet.say_drive(&notice);
+                let stepped = self.fleet.say(step);
+                // A lost line leaves no marker, so that the next pass says both.
+                if !(noticed && stepped) {
+                    return;
+                }
                 for marker in &markers {
                     let kept = std::fs::create_dir_all(&self.own_dir)
                         .and_then(|()| std::fs::write(marker, &mark));

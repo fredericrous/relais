@@ -417,8 +417,14 @@ pub(crate) fn print_document<T: serde::Serialize>(document: &T) -> Result<(), Cl
 /// One stderr line. Not `eprintln!`, which panics: the Ctrl-C may have ended
 /// the reader of a piped stderr, and the claim is still to be released.
 pub(crate) fn say(line: impl std::fmt::Display) {
+    try_say(line); // nobody is left to tell
+}
+
+/// [`say`], true when the write succeeded: a line said once is marked only
+/// then, so that one a gone reader lost is said again.
+pub(crate) fn try_say(line: impl std::fmt::Display) -> bool {
     use std::io::Write as _;
-    let _ = writeln!(std::io::stderr(), "{line}"); // nobody is left to tell
+    writeln!(std::io::stderr(), "{line}").is_ok()
 }
 
 /// A field with its control characters (tab and newline included) escaped,

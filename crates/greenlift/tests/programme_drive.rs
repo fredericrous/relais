@@ -7361,3 +7361,54 @@ fn only_the_head_functions_spell_a_drive_head() {
     }
     assert!(unrouted.is_empty(), "{unrouted:#?}");
 }
+
+/// A world whose ticks start nothing (the map is a proposal), and the tick
+/// run in it, with no webhook file and `spend` as the spend variable.
+fn quiet_tick(tag: &str) -> (World, impl Fn(&World, &str) -> Command) {
+    let world = World::new(tag);
+    let map = world.map_dir().join("map.md");
+    std::fs::write(&map, MAP.replace("\"approved\"\n", "\"proposed\"\n")).expect("map");
+    git(&world.repo(), &["commit", "-q", "-am", "proposed"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let tick = |world: &World, spend: &str| {
+        let root = world.root.to_str().expect("utf8");
+        let mut command = world.command(&["tick", "--root", root]);
+        command
+            .env("HOME", world.root.join("no-home"))
+            .env("GREENLIFT_SWEEP_SCRIPT", world.root.join("no-sweep.py"))
+            .env("GREENLIFT_ORCHESTRATOR_SPEND", spend);
+        command
+    };
+    (world, tick)
+}
+
+const BUDGET_WARNING: &str = "GREENLIFT_ORCHESTRATOR_SPEND=";
+const NO_WEBHOOK: &str = "notify: no webhook file at ";
+
+#[test]
+fn a_once_only_tick_line_lost_to_a_gone_reader_is_said_by_the_next_tick() {
+    let (world, tick) = quiet_tick("once-epipe");
+    tick(&world, "neither")
+        .stderr(closed_pipe())
+        .output()
+        .expect("greenlift runs");
+    let next = tick(&world, "neither").output().expect("greenlift runs");
+    let said = text(&next.stderr);
+    assert!(said.contains(BUDGET_WARNING), "{said}");
+    assert!(said.contains(NO_WEBHOOK), "{said}");
+    let after = tick(&world, "neither").output().expect("greenlift runs");
+    let said = text(&after.stderr);
+    assert!(!said.contains(BUDGET_WARNING), "{said}");
+    assert!(!said.contains(NO_WEBHOOK), "{said}");
+}
+
+#[test]
+fn a_tick_with_no_budget_warning_leaves_a_later_one_of_the_day_to_be_said() {
+    let (world, tick) = quiet_tick("once-none");
+    let first = tick(&world, "notional").output().expect("greenlift runs");
+    let said = text(&first.stderr);
+    assert!(!said.contains(BUDGET_WARNING), "{said}");
+    let next = tick(&world, "neither").output().expect("greenlift runs");
+    let said = text(&next.stderr);
+    assert!(said.contains(BUDGET_WARNING), "{said}");
+}
