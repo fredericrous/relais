@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/hidden-bean-a-spawn-failure-of-the-board-fetch-also-triggers
 repos: [relais]
 adrs: []
@@ -46,7 +46,7 @@ A `--dry-run` pass, whose fetch is `--no-prune`, no longer removes `packed-refs.
 - `read_again` follows the pass's `Effects`: the `next:` line of a failed fetch ends `fetch origin --no-prune --no-auto-maintenance` under `DryRun` and `fetch origin --prune` under `Write`, from the same function as the fetch.
 
 ## Phases
-- [x] Phase 1 — tell a spawn failure apart and skip the packed-refs files on a dry run, with tests: `crates/greenlift-programme/src/programme/reap.rs`, `crates/greenlift-programme/src/programme/reap/push.rs`, `crates/greenlift-programme/src/programme/reap/lossless.rs`, `crates/greenlift-programme/src/programme/stranded/turn.rs`, `crates/greenlift-programme/src/programme/stranded/forge.rs`, `crates/greenlift-programme/src/programme/stranded/act.rs`, `crates/greenlift/src/cli/programme/stranded/repository.rs`, `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`, `features/stop-a-running-command.md`, `changes/stranded-sweep-spawn-failure.md`
+- [x] Phase 1 — tell a spawn failure apart and skip the packed-refs files on a dry run, with tests: `crates/greenlift-programme/src/programme/reap.rs`, `crates/greenlift-programme/src/programme/reap/fetch.rs`, `crates/greenlift-programme/src/programme/reap/fetch/tests.rs`, `crates/greenlift-programme/src/programme/fetch_locks.rs`, `crates/greenlift-programme/src/programme/reap/push.rs`, `crates/greenlift-programme/src/programme/reap/lossless.rs`, `crates/greenlift-programme/src/programme/stranded/turn.rs`, `crates/greenlift-programme/src/programme/stranded/forge.rs`, `crates/greenlift-programme/src/programme/stranded/act.rs`, `crates/greenlift/src/cli/programme/stranded/repository.rs`, `crates/greenlift/src/cli/programme/stranded/repository/tests.rs`, `features/stop-a-running-command.md`, `features/work-programme-tickets.md`, `changes/stranded-sweep-spawn-failure.md`
 
 ## Verification
 - Unit test: `fetch_board` under `Effects::Write` on a real repository with a fresh ref lock, its command a path that does not exist: error is `CommandEnd::Unstarted`, the lock and a fresh `packed-refs.lock` stay. On today's code both are removed.
@@ -71,6 +71,9 @@ Observed on the branch rebased onto 5cdd53ecd1:
 
 ## Implementation review
 - Before the rebase, on `ce7a2c851` (held run `run-664095630fe7f-dcf8`): implementation-review and lang:rust approve-with-changes, backend and unix approve; every finding is fixed above.
+- implementation-review: round 1 approve-with-changes (3, fixed: feature file, observed results, status), Delta approve-with-changes (2 low, plan only, fixed). 114k + 51k tokens, 48s + 22s.
+- lang:rust: round 1 approve-with-changes (1 low, fixed: `holds-until` note), Delta approve. 66k + 20k tokens, 32s + 9s.
+- backend, unix: round 1 approve, no finding. 60k and 64k tokens, 39s and 23s.
 
 ## Full reviews (reference)
 - backend: round 1 approve-with-changes (3 findings, applied), round 2 approve. 57k + 40k tokens, 57s + 41s.
