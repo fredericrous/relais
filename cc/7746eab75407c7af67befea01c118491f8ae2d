@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit cc7746eab75407c7af67befea01c118491f8ae2d
+tree 21948d5032d69892b652ed3c9d5d1e53f71ea2d7
+canon e52de70e43625fec8d34738d38420f84dc948a0f
+patch ca883b2acdfc3a111850ba97d27818ef2c196e44
+plan docs/plans/2027-01-01-board-fetch-sweep-spawn-failure.md fb38d84be66ede6909084f84e31d99a435a641187bf5cbc1635d13ed54ac9ef6
+review reviewed 3d14f5b2064743f06ccf3b6f26879b38cf2f69ff180262cbdcd8831150eace8b
+code-review backend reviewed 3d14f5b2064743f06ccf3b6f26879b38cf2f69ff180262cbdcd8831150eace8b
+code-review lang:rust reviewed 3d14f5b2064743f06ccf3b6f26879b38cf2f69ff180262cbdcd8831150eace8b
+code-review unix reviewed 3d14f5b2064743f06ccf3b6f26879b38cf2f69ff180262cbdcd8831150eace8b
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA2V4OBAGt5zWYUAODNVahzF1M8ggspOl4iDZSlaFRdC
+wTo9cRsWgYb8nRCLRbRfW7juDwFBaHzzDivD0l+njGDA==
+-----END SSH SIGNATURE-----
