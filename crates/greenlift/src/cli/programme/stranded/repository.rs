@@ -222,7 +222,8 @@ fn fetch_board(
     let hint = || {
         warn(format!(
             "{name}: if the next fetch fails with \"cannot lock ref\" or \
-             \".lock': File exists\", remove that .lock file once no git runs there"
+             \".lock': File exists\", remove that .lock file (with reftable, \
+             reftable/tables.list.lock in the common git directory) once no git runs there"
         ));
     };
     let git_dir = match git_dir {

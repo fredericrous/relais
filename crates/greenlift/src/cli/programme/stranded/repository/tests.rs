@@ -383,7 +383,7 @@ fn fetch_past_its_wall(
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\n{take}echo taken > '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
+            "#!/bin/sh\nset -e\n{take}echo taken > '{}'\ntrap '' TERM\nwhile :; do sleep 1; done\n",
             scratch.join("taken").display()
         ),
     )
