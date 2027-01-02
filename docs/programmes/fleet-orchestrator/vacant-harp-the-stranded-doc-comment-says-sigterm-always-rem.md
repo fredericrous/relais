@@ -22,3 +22,17 @@ Each of the three places says what git removes on SIGTERM and SIGINT, and names 
 
 ## Resolution
 
+
+## Handoff
+
+2027-01-02, held. The doc edits of the plan `docs/plans/2027-01-02-lock-removal-claim-corrected.md`
+are committed on this branch and meet its phrase counts; `cargo fmt --check` and `relais programme
+check` exit 0. relais run `run-6640ce1a8d17d-5e2a` ended `budget_exhausted`: the check
+`pre-commit-cargo-test` used the whole work budget on a loaded host, so the candidate is not
+verified by relais. Next: verify it (`kind: verify`, `candidate {run: run-6640ce1a8d17d-5e2a}`),
+then close this ticket and land the branch. If `curly-yarn` landed first, reread the sentences
+against its sweep.
+
+leftovers:
+- the same unqualified claim stays in `map.md` (the keen-silo fold line) and in keen-silo's
+  Resolution: dated records of one experiment, which this ticket does not edit.

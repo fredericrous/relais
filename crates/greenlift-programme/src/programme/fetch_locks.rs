@@ -1,6 +1,7 @@
 //! The ref locks a `git fetch` that was stopped by SIGKILL can leave behind.
 //!
-//! Git removes its own lock files on SIGTERM and SIGINT, never on SIGKILL:
+//! Git removes its own lock files on SIGTERM and SIGINT, never on SIGKILL
+//! (though one of the first two during its ref writes can leave a 0-byte lock):
 //! a guarded fetch killed past its grace, at a second signal or at its wall
 //! leaves `refs/remotes/origin/<branch>.lock`, which fails the next fetch
 //! ("cannot lock ref"). Once the fetch's group is dead, [`clear`] removes the

@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 /// How long a process asked to end gets before it is killed: a git removes
-/// its lock files on SIGTERM, and leaves them behind on SIGKILL.
+/// its lock files on SIGTERM, and leaves them behind on SIGKILL; a SIGTERM
+/// or SIGINT during its ref writes can leave a 0-byte lock.
 const END_GRACE: Duration = Duration::from_millis(500);
 
 /// How long the scan may go on, the grace included, before what is left is

@@ -1,6 +1,7 @@
 //! A guarded `git fetch` that clears the ref locks a SIGKILL left.
 //!
-//! A guarded read gets SIGTERM first, so git removes its own locks; but git
+//! A guarded read gets SIGTERM first, so git removes its own locks (though a
+//! SIGTERM or SIGINT during its ref writes can leave a 0-byte lock); but git
 //! outlasting the 1 s grace, a second signal during the grace and the wall
 //! each end it by SIGKILL, and git removes nothing then. Once the fetch's
 //! process group is known dead, the ref locks modified since the fetch
