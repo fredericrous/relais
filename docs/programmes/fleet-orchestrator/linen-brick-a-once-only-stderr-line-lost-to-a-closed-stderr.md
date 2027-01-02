@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenlift"]
 +++
@@ -18,3 +18,21 @@ Filed from the leftovers of [shy-walrus](shy-walrus-tick-path-and-stranded-spawn
 ## Answer looks like
 
 Either the once-only lines are marked said only after a write that succeeded (with a closed-stderr test), or the ticket records why the current behaviour stays.
+
+## Resolution
+
+gist: a once-only `programme tick` line lost to a gone stderr reader is said again on the next run
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/fleet-orchestrator/linen-brick-a-once-only-stderr-line-lost-to-a-closed-stderr.md
+
+A once-only line is now counted as said only when its write succeeded: the
+day's budget warnings, the absent webhook file, the root-session lines under
+`watch/roots/`, the drivers the kill switch holds, a refused report and a lost
+lease. Closed-stderr tests are in `crates/greenlift/tests/programme_drive.rs`,
+`programme_watch.rs` and the fleet unit tests.
+
+Unchanged: marks that also gate a durable record (the line is on record there),
+`stranded`'s holds, and the lines said after a session was stopped, whose
+marker gates the signal.
+
+Plan: [a lost once-only line is said again](../../plans/2027-01-02-once-only-line-said-on-write.md).

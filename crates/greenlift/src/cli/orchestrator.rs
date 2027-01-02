@@ -1533,20 +1533,19 @@ fn daily_warnings(
         budget::Stored::Absent | budget::Stored::Unreadable(_) => None,
     };
     if budget::warn_today(stored, &spend.day) {
-        let mut said = false;
+        let mut written = Vec::new();
         for warning in &deployment.warnings {
-            crate::cli::ctx::say(warning);
-            said = true;
+            written.push(crate::cli::ctx::try_say(warning));
         }
         if !spend.complete {
-            crate::cli::ctx::say(format_args!(
+            written.push(crate::cli::ctx::try_say(format_args!(
                 "greenlift: warning: {} session(s) had no cost today; USD {:.2} of the spend is estimated (greenlift usage import --session <id> adds one)",
                 spend.estimated.len(),
                 orch::usd(spend.estimate_micros)
-            ));
-            said = true;
+            )));
         }
-        if said {
+        // With no warning to say, a later one of the day is still due.
+        if !written.is_empty() && written.iter().all(|written| *written) {
             warned = Some(spend.day.clone());
         }
     }

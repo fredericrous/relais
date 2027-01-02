@@ -445,16 +445,20 @@ fn would_lines(judged: &[Judged], relays: &[Relay]) -> Vec<String> {
 
 /// Prints each of `lines` not said at the last call (kept in
 /// `watch/roots/<file>`) on stderr, with `suffix`: a condition that lasts
-/// is said once, not once a minute.
+/// is said once, not once a minute. A line whose write failed is not kept.
 fn say_once(state_dir: &Path, file: &str, lines: &[String], suffix: &str) {
     let path = roots_watch_dir(state_dir).join(file);
     let before = std::fs::read_to_string(&path).unwrap_or_default();
     let said: BTreeSet<&str> = before.lines().collect();
-    for line in lines.iter().filter(|line| !said.contains(line.as_str())) {
-        crate::cli::ctx::say(format_args!("{line}{suffix}"));
-    }
+    let kept: Vec<&str> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| {
+            said.contains(line) || crate::cli::ctx::try_say(format_args!("{line}{suffix}"))
+        })
+        .collect();
     let written = std::fs::create_dir_all(roots_watch_dir(state_dir))
-        .and_then(|()| write_atomic(&path, &lines.join("\n")));
+        .and_then(|()| write_atomic(&path, &kept.join("\n")));
     if let Err(error) = written {
         crate::cli::ctx::say(format_args!(
             "greenlift: could not write {}: {error}",

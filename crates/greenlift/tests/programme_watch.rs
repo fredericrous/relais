@@ -2141,3 +2141,82 @@ fn a_running_session_of_a_programme_whose_claims_do_not_read_gets_no_mark() {
     );
     assert_eq!(text(&out.stdout), "", "its claim is unknown, not gone");
 }
+
+impl World {
+    /// `watch --all --resume` under a stderr whose reader has gone: every
+    /// write to it fails with `EPIPE`.
+    fn watch_unheard(&self) {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        let (program, out) = self.fake_claude();
+        let run = self
+            .command(&["watch", "--all", "--json", "--resume"])
+            .env("GREENLIFT_LAUNCHER", &program)
+            .env("FAKE_OUT", &out)
+            .stderr(writer)
+            .output()
+            .expect("greenlift runs");
+        // A run that ended early would never have reached the line.
+        assert!(run.status.success(), "{:?}", run.status);
+    }
+
+    /// What `watch --all --resume` says on stderr.
+    fn watch_said(&self) -> String {
+        let (out, _) = self.watch_all(&["--resume"], None);
+        text(&out.stderr)
+    }
+
+    fn stop_all(&self) {
+        let orchestrator = self.state.join("orchestrator");
+        std::fs::create_dir_all(&orchestrator).expect("dir");
+        std::fs::write(orchestrator.join("stop.json"), "{not json").expect("stop");
+    }
+}
+
+#[test]
+fn a_held_dead_driver_line_lost_to_a_gone_reader_is_said_by_the_next_watch() {
+    require_pgrep();
+    let world = World::new("stopped-unheard");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    world.transcript(3600);
+    world.stop_all();
+    let line = "skipped 1 dead driver(s): orchestrator stopped";
+
+    world.watch_unheard();
+    let said = world.watch_said();
+    assert!(said.contains(line), "{said}");
+    let said = world.watch_said();
+    assert!(!said.contains(line), "{said}");
+}
+
+#[test]
+fn a_would_line_lost_to_a_gone_reader_is_not_marked_and_the_marked_one_is_kept() {
+    require_pgrep();
+    let world = World::new("would-unheard");
+    let root = |session: &str| {
+        let gone = World::gone_pid();
+        world.register_in(gone, session, &world.root.join("alpha"));
+        world.state_line(session, "working", gone, "sdk-cli");
+    };
+    let line = |session: &str| format!("would resume root {session}");
+    let marked =
+        || std::fs::read_to_string(world.watch_dir().join("roots/would.txt")).expect("would.txt");
+    let second = session_id("would-unheard-second");
+    world.stop_all();
+    root(world.s());
+    let said = world.watch_said();
+    assert!(said.contains(&line(world.s())), "{said}");
+
+    root(&second);
+    world.watch_unheard();
+    assert_eq!(marked(), line(world.s()));
+
+    let said = world.watch_said();
+    assert!(said.contains(&line(&second)), "{said}");
+    assert!(!said.contains(&line(world.s())), "{said}");
+    assert!(marked().contains(&line(&second)), "{}", marked());
+    assert!(marked().contains(&line(world.s())), "{}", marked());
+    let said = world.watch_said();
+    assert!(!said.contains("would resume"), "{said}");
+}

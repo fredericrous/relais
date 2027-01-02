@@ -142,11 +142,12 @@ impl<'a> Notifier<'a> {
             Webhook::Absent(path) => {
                 let today = self.clock.now.format("%Y-%m-%d").to_string();
                 let said = self.state.absent_said.as_deref() == Some(today.as_str());
-                if self.args.caller == Caller::Command || !said {
-                    crate::cli::ctx::say(format_args!(
+                if (self.args.caller == Caller::Command || !said)
+                    && crate::cli::ctx::try_say(format_args!(
                         "notify: no webhook file at {}; pages and the digest are off until it exists (see the sessions webhook steps in docs/plans/2026-12-08-session-notifier.md)",
                         path.display()
-                    ));
+                    ))
+                {
                     self.state.absent_said = Some(today);
                 }
                 self.ran.digest = DigestOutcome::Off;
