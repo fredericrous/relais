@@ -2149,12 +2149,15 @@ impl World {
         let (reader, writer) = std::io::pipe().expect("pipe");
         drop(reader);
         let (program, out) = self.fake_claude();
-        self.command(&["watch", "--all", "--json", "--resume"])
+        let run = self
+            .command(&["watch", "--all", "--json", "--resume"])
             .env("GREENLIFT_LAUNCHER", &program)
             .env("FAKE_OUT", &out)
             .stderr(writer)
             .output()
             .expect("greenlift runs");
+        // A run that ended early would never have reached the line.
+        assert!(run.status.success(), "{:?}", run.status);
     }
 
     /// What `watch --all --resume` says on stderr.

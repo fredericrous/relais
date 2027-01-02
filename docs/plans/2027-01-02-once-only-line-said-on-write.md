@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/linen-brick-a-once-only-stderr-line-lost-to-a-closed-stderr
 repos: [relais]
 adrs: []
@@ -72,7 +72,7 @@ as said; the case handled is the reader that went away (EPIPE).
 
 ## Phases
 
-- [ ] Phase 1: failing tests first, then the change.
+- [x] Phase 1: failing tests first, then the change.
   - `crates/greenlift/src/cli/ctx.rs`: `try_say(line) -> bool`, true when the
     write succeeded; `say` calls it and drops the answer.
   - `crates/greenlift/src/cli/orchestrator.rs` (`daily_warnings`): `warned`
@@ -117,6 +117,22 @@ as said; the case handled is the reader that went away (EPIPE).
   `lease-lost-` marker, and the next pass says the line and writes it.
 - `cargo clippy` for the greenlift crate, all targets, passes; the existing
   `programme_drive`, `programme_watch` and notify tests pass.
+
+## Observed
+
+2027-01-02, by hand in the task worktree:
+
+- `cargo test -p greenlift --test programme_drive --test programme_watch`: expected all pass; 143 and 41 passed.
+- `cargo test -p greenlift --bin greenlift -- cli::programme::drive::fleet cli::programme::notify cli::programme::watch cli::orchestrator`: 144 passed (fleet marker test included).
+- Budget and `notify:` three ticks (`programme_drive`, `a_once_only_tick_line_lost_to_a_gone_reader_...`): fails with the old sources, passes with the new.
+- `skipped 1 dead driver(s)` and the `would.txt` check, both through `programme watch --all --resume` (not `programme tick`, which runs that watch): both fail with the old sources, pass with the new.
+- Same-day no-warning test: passes on old and new; it guards the new rule only.
+- `cargo clippy` through the pre-commit gate: passed.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; test closures take an enum, reader-gone runs assert success, plan results recorded, feature rule updated.
+- deliberate: `try_say` answers `bool`, as the plan prescribes; the `io::Error` has no one to read it.
 
 ## Full reviews (reference)
 

@@ -616,6 +616,13 @@ const LOST_TO_PEER: &str =
 const NEXT_ON_HOMELAB: &str = "next: on homelab, greenlift programme drive p";
 const NEXT_HOLDERS: &str = "next: greenlift programme holders";
 
+/// What the pass's stderr does with a line.
+#[derive(Clone, Copy)]
+enum Stderr {
+    Read,
+    Gone,
+}
+
 /// A notice whose write failed is not marked: the next pass says it again.
 #[test]
 fn a_lost_lease_or_refused_report_that_stderr_dropped_is_said_again() {
@@ -625,9 +632,9 @@ fn a_lost_lease_or_refused_report_that_stderr_dropped_is_said_again() {
         launches: json!([{"ticket": "t1", "session": "s1", "state": "running"}]).to_string(),
         ..Calls::default()
     };
-    let tick = |lost: bool| {
+    let tick = |stderr: Stderr| {
         let fleet = scene.fleet("mac", RunBy::Tick);
-        fleet.stderr_lost.set(lost);
+        fleet.stderr_lost.set(matches!(stderr, Stderr::Gone));
         scene.pass(&fleet, &greenlift, &["t1"], |pass| {
             pass.read_launches().expect("reads");
         });
@@ -635,15 +642,19 @@ fn a_lost_lease_or_refused_report_that_stderr_dropped_is_said_again() {
     };
     let marker = scene.dir.join("own").join("lease-lost-t1");
 
-    assert_eq!(tick(true), [LOST_TO_PEER, NEXT_ON_HOMELAB], "both tried");
+    assert_eq!(
+        tick(Stderr::Gone),
+        [LOST_TO_PEER, NEXT_ON_HOMELAB],
+        "both tried"
+    );
     assert!(!marker.exists());
-    assert_eq!(tick(false), [LOST_TO_PEER, NEXT_ON_HOMELAB]);
+    assert_eq!(tick(Stderr::Read), [LOST_TO_PEER, NEXT_ON_HOMELAB]);
     assert!(marker.exists());
-    assert!(tick(false).is_empty());
+    assert!(tick(Stderr::Read).is_empty());
 
-    let refuse = |lost: bool| {
+    let refuse = |stderr: Stderr| {
         let fleet = scene.fleet("mac", RunBy::Tick);
-        fleet.stderr_lost.set(lost);
+        fleet.stderr_lost.set(matches!(stderr, Stderr::Gone));
         scene.pass(&fleet, &Calls::default(), &["t1"], |pass| {
             pass.say_refused("t1", "s1", Some("homelab"));
         });
@@ -651,11 +662,11 @@ fn a_lost_lease_or_refused_report_that_stderr_dropped_is_said_again() {
     };
     let marker = scene.dir.join("own").join("refused-s1");
 
-    assert_eq!(refuse(true), 1);
+    assert_eq!(refuse(Stderr::Gone), 1);
     assert!(!marker.exists());
-    assert_eq!(refuse(false), 1);
+    assert_eq!(refuse(Stderr::Read), 1);
     assert!(marker.exists());
-    assert_eq!(refuse(false), 0);
+    assert_eq!(refuse(Stderr::Read), 0);
 }
 
 /// Held or not, the session is on that node alone, and `holders` may list

@@ -7388,10 +7388,12 @@ const NO_WEBHOOK: &str = "notify: no webhook file at ";
 #[test]
 fn a_once_only_tick_line_lost_to_a_gone_reader_is_said_by_the_next_tick() {
     let (world, tick) = quiet_tick("once-epipe");
-    tick(&world, "neither")
+    let unheard = tick(&world, "neither")
         .stderr(closed_pipe())
         .output()
         .expect("greenlift runs");
+    // A tick that ended early would never have reached the line.
+    assert!(unheard.status.success(), "{:?}", unheard.status);
     let next = tick(&world, "neither").output().expect("greenlift runs");
     let said = text(&next.stderr);
     assert!(said.contains(BUDGET_WARNING), "{said}");
