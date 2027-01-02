@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,19 +19,15 @@ The board-fetch lock sweep does not clear reftable locks or `shallow.lock`. Sour
 ## Answer looks like
 Either the sweep clears reftable and `shallow.lock` files modified since the fetch started, with a test for each, or the Resolution records with evidence that a killed fetch never leaves them on the hosts.
 
-## Handoff
+## Resolution
 
-2027-01-01: held. The change is implemented, reviewed and pushed on this
-branch; no PR is open and the ticket is not closed.
+gist: the board fetch's lock sweep now clears `reftable/*.lock` and `shallow.lock`.
 
-Relais run `run-66406dd718005-eeb9` ended `blocked (baseline_unrunnable)`: on
-the candidate, `cargo-test` failed one timing test under load
-(`programme_graph_tty::closing_the_terminal_ends_the_viewer_within_a_second`,
-untouched by the change), and the same check on the base hit the 1800 s limit.
-A run that ends unaccepted holds the ticket.
+A killed fetch does leave both. Measured on 2027-01-01 with git 2.56.1: a fetch
+holding `shallow.lock` or `reftable/tables.list.lock` removes it on SIGTERM and
+leaves it on SIGKILL. `stranded`'s board fetch now removes those modified since
+2 s before it started, with a test for each; real `git fetch` runs succeeded
+after the sweep in both repository kinds. The shared sweep of `reap`'s fetch and
+`stranded`'s base fetch (`fetch_locks::clear`) does not clear either yet.
 
-Passed by hand afterwards: fmt, clippy, the stranded unit tests,
-`programme_stranded`, `it`, `programme_graph_tty`, and the plan's real-git
-check. Implementation review and the three profiles approve.
-
-Left: rebase, PR, merge, and the Resolution.
+Plan: `docs/plans/2027-01-01-board-fetch-sweeps-reftable-shallow-locks.md`.
