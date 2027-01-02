@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 7ae5f3c6ca9286f366478b6d7c703488c9fdf981
+tree 19058b3b0871d819c3981034f84da519d4d4d280
+canon e8332475f4e77c39d367370dc1de3d23201b0bdd
+patch 50cd5b2f71a3b096be6f1d56259f1549348978dd
+plan docs/plans/2027-01-01-board-fetch-sweeps-reftable-shallow-locks.md 8d6b487d5a859177fadf732fad8d92b783289c7229fc1e7857dbd8ff24582606
+review by-patch 4dbb1dbf0ea3570943491765bc5236cf6eaeba55cf4f0f98335b69c5b664c45b
+code-review backend by-patch 4dbb1dbf0ea3570943491765bc5236cf6eaeba55cf4f0f98335b69c5b664c45b
+code-review lang:rust by-patch 4dbb1dbf0ea3570943491765bc5236cf6eaeba55cf4f0f98335b69c5b664c45b
+code-review unix by-patch 4dbb1dbf0ea3570943491765bc5236cf6eaeba55cf4f0f98335b69c5b664c45b
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAAvP6ifaLD8QLoOp4XGD+re2Q4AZwM+WKe+l6ojKvVx
+lsqYeW4MyYw1b8mo90x/YChKz969aGda+4hEgGMi5GBQ==
+-----END SSH SIGNATURE-----
