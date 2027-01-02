@@ -70,6 +70,10 @@ With stderr open nothing changes. A stderr that is closed as a descriptor
 (`2>&-`) reads as a successful write in Rust's standard library, so it counts
 as said; the case handled is the reader that went away (EPIPE).
 
+## Features
+
+- `work-programme-tickets`: the closed-stderr rule now says which once-only lines are said again.
+
 ## Phases
 
 - [x] Phase 1: failing tests first, then the change.
@@ -122,7 +126,7 @@ as said; the case handled is the reader that went away (EPIPE).
 
 ## Observed
 
-2027-01-02, by hand in the task worktree:
+2027-01-02, test and gate results in the task worktree:
 
 - `cargo test -p greenlift --test programme_drive --test programme_watch`: expected all pass; 143 and 41 passed.
 - `cargo test -p greenlift --bin greenlift -- cli::programme::drive::fleet cli::programme::notify cli::programme::watch cli::orchestrator`: 144 passed (fleet marker test included).
@@ -138,6 +142,8 @@ as said; the case handled is the reader that went away (EPIPE).
 - confirming delta (opus) approve-with-changes; deliberate: wording, after the delta: the feature rule omits that an already-ended session's fence line is not said again. backend delta: approve.
 - deliberate: lang:rust's `Vec<bool>` in `daily_warnings` stays; it reads as the two questions it answers.
 - deliberate: `try_say` answers `bool`, as the plan prescribes; the `io::Error` has no one to read it.
+
+- resumed, on the rebased tree: implementation-review (opus) approve-with-changes, 3 low, applied (86k, 60 s); backend, lang:rust, unix (sonnet): approve.
 
 ## Full reviews (reference)
 
